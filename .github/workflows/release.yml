@@ -1,20 +1,94 @@
-name: Build and Publish to NPM
+name: Release
+
+# Publishes to npm when a GitHub release is published, with npm trusted
+# publishing (OIDC) and provenance, so no npm token is stored.
+#
+# Two jobs, so the job that can publish runs no repository code:
+# - "Build and pack" (read-only) checks the release tag against the version,
+#   builds, packs the tarball and uploads it.
+# - "Publish" downloads that tarball and publishes it with scripts disabled.
+#   It uses the "npm" environment, where the repository's owners can require
+#   an approval.
 
 on:
   release:
     types: [published]
 
+permissions:
+  contents: read
+
 jobs:
-  setup-build-publish:
-    name: Setup, Build and Publish
+  build:
+    name: Build and pack
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v2
-      - uses: actions/setup-node@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: "14"
-      - run: yarn
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Check the release tag against the version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [ "$RELEASE_TAG" != "v$version" ]; then
+            echo "Refused: release tag $RELEASE_TAG does not match version $version."
+            exit 1
+          fi
+          case "$version" in
+            *-*) echo "Refused: $version is a prerelease; 3.x publishes releases only."; exit 1 ;;
+          esac
+          if [ "$RELEASE_PRERELEASE" != "false" ]; then
+            echo "Refused: the GitHub release is marked as a prerelease."
+            exit 1
+          fi
+      - run: yarn install --frozen-lockfile
       - run: yarn build
-      - uses: JS-DevTools/npm-publish@v1
+      - name: Pack
+        run: |
+          mkdir package
+          npm pack --ignore-scripts --pack-destination package
+          ls package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          token: ${{ secrets.NPM_AUTH_TOKEN }}
+          name: package
+          path: package/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish
+    # Only the public repository publishes; a fork or a copy never does.
+    if: github.repository == 'anyfin/bankid'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: package
+      - name: Check that npm supports trusted publishing
+        run: |
+          version=$(npm --version)
+          echo "npm $version"
+          node -e '
+            const [a, b, c] = process.argv[1].split(".").map(Number);
+            if (a < 11 || (a === 11 && (b < 5 || (b === 5 && c < 1)))) {
+              console.error("Trusted publishing needs npm 11.5.1 or later.");
+              process.exit(1);
+            }' "$version"
+      # The 3.x line stays on "latest" until 4.0 is released.
+      - name: Publish
+        run: npm publish ./package/*.tgz --provenance --ignore-scripts --access public --tag latest
