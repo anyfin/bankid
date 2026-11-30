@@ -196,6 +196,8 @@ export class RequestError extends Error {
 // Client implementation
 //
 
+let warnedAboutV5 = false;
+
 export class BankIdClient {
   readonly options: Required<BankIdClientSettings>;
   axios: AxiosInstance;
@@ -203,6 +205,15 @@ export class BankIdClient {
   version = "v5.1";
 
   constructor(options?: BankIdClientSettings) {
+    if (new.target === BankIdClient && !warnedAboutV5) {
+      warnedAboutV5 = true;
+      process.emitWarning(
+        "BankIdClient uses BankID's RP API v5.1, which BankID closed on 2025-09-30. " +
+          "Use BankIdClientV6, or the 4.0 prerelease (npm install bankid@next).",
+        { type: "DeprecationWarning", code: "BANKID_V5_1" },
+      );
+    }
+
     this.options = {
       production: false,
       refreshInterval: 2000,

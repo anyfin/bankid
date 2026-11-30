@@ -1,5 +1,8 @@
 # bankid
 
+> [!WARNING]
+> BankID closed RP API v5.1 on 2025-09-30, so `BankIdClient` (v5.1) no longer works. Use `BankIdClientV6`, or try the 4.0 prerelease: `npm install bankid@next`.
+
 A npm module to simplify integration with the Swedish [Bank ID](https://www.bankid.com/en/) service for user authentication and signing processes.
 
 ## Installation
