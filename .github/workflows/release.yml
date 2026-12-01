@@ -89,6 +89,7 @@ jobs:
               console.error("Trusted publishing needs npm 11.5.1 or later.");
               process.exit(1);
             }' "$version"
-      # The 3.x line stays on "latest" until 4.0 is released.
+      # 3.x has its own dist-tag, so a 3.x release never moves "latest" off
+      # 4.x. A "^3" range still resolves to it.
       - name: Publish
-        run: npm publish ./package/*.tgz --provenance --ignore-scripts --access public --tag latest
+        run: npm publish ./package/*.tgz --provenance --ignore-scripts --access public --tag latest-3

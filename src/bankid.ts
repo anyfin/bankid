@@ -209,7 +209,7 @@ export class BankIdClient {
       warnedAboutV5 = true;
       process.emitWarning(
         "BankIdClient uses BankID's RP API v5.1, which BankID closed on 2025-09-30. " +
-          "Use BankIdClientV6, or the 4.0 prerelease (npm install bankid@next).",
+          "Use BankIdClientV6, or upgrade to 4.0 (npm install bankid@4).",
         { type: "DeprecationWarning", code: "BANKID_V5_1" },
       );
     }
