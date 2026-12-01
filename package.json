@@ -6,7 +6,7 @@
     "bankid",
     "authentication"
   ],
-  "version": "3.2.1",
+  "version": "3.2.2",
   "main": "lib/index.js",
   "repository": {
     "type": "git",
@@ -25,7 +25,7 @@
     "url": "https://github.com/anyfin/bankid/issues"
   },
   "dependencies": {
-    "axios": "^1.6.8"
+    "axios": "^1.18.0"
   },
   "devDependencies": {
     "@types/node": "^20.11.10",
