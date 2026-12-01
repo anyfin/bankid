@@ -71,9 +71,6 @@
   "engines": {
     "node": ">=22"
   },
-  "publishConfig": {
-    "tag": "next"
-  },
   "packageManager": "pnpm@10.34.7",
   "scripts": {
     "build": "tsdown",
