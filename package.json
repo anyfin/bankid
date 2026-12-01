@@ -6,7 +6,7 @@
     "bankid",
     "authentication"
   ],
-  "version": "4.0.0-beta.0",
+  "version": "4.0.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/anyfin/bankid.git"
@@ -70,9 +70,6 @@
   ],
   "engines": {
     "node": ">=22"
-  },
-  "publishConfig": {
-    "tag": "next"
   },
   "packageManager": "pnpm@10.34.7",
   "scripts": {

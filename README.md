@@ -38,10 +38,8 @@ The package ships ES modules and CommonJS.
 
 ## Install
 
-While 4.0 is in beta, it is published under the `next` tag:
-
 ```sh
-npm install bankid@next
+npm install bankid
 ```
 
 ## Entry points
