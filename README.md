@@ -9,9 +9,9 @@ A npm module to simplify integration with the Swedish [Bank ID](https://www.bank
 
 ```sh
 # If you prefer npm
-npm install --save bankid
+npm install bankid@3
 # If you prefer yarn
-yarn install bankid
+yarn add bankid@3
 ```
 
 ## Usage V6
@@ -39,7 +39,9 @@ client
 ```
 Acting on a session is done trough opening the app or trough scanning a QR Code, both examples are documented in detail [in the examples directory](./examples)
 
-## Usage V5
+## Usage V5 (no longer works)
+
+BankID closed API v5.1 on 2025-09-30, so `BankIdClient` and the examples in this section no longer work. They are kept for reference; use `BankIdClientV6`.
 
 ```javascript
 import { BankIdClient } from "bankid";
@@ -126,9 +128,9 @@ settings = {
 For production, you'll want to pass in your own pfx and passphrase instead:
 
 ```javascript
-import { BankIdClient } from "bankid";
+import { BankIdClientV6 } from "bankid";
 
-const client = new BankIdClient({
+const client = new BankIdClientV6({
   production: true,
   pfx: "PATH_TO_YOUR_PFX", // alternatively also accepts buffer
   passphrase: "YOUR_PASSPHRASE",
@@ -150,9 +152,9 @@ When providing a pfx path, it is expected to be based on the current working dir
 From the current directory you would run the script with `node src/main.js` and provide the pfx path:
 
 ```javascript
-import { BankIdClient } from "bankid";
+import { BankIdClientV6 } from "bankid";
 
-const client = new BankIdClient({
+const client = new BankIdClientV6({
   pfx: "certs/bankid.pfx",
 });
 ```
@@ -189,9 +191,9 @@ node --openssl-legacy-provider ...
 
 ## Deploy/Publish
 
-In order to deploy new versions, bump the version in `package.json` and create a new GitHub release.
+To release a 3.x version, bump the version in `package.json`, then publish a GitHub release from the `v3` branch whose tag is that version (`v3.2.2` or `3.2.2`), not marked as a prerelease.
 
-GitHub Actions should automagically release it to npm. ✨
+The release workflow builds and packs it, then publishes it to npm with trusted publishing after an owner approves the `npm` environment. 3.x versions go under the `latest-3` dist-tag, so they never take `latest` from 4.x.
 
 ## Ownership
 

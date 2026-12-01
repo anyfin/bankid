@@ -205,7 +205,7 @@ export class BankIdClient {
   version = "v5.1";
 
   constructor(options?: BankIdClientSettings) {
-    if (new.target === BankIdClient && !warnedAboutV5) {
+    if (!(this instanceof BankIdClientV6) && !warnedAboutV5) {
       warnedAboutV5 = true;
       process.emitWarning(
         "BankIdClient uses BankID's RP API v5.1, which BankID closed on 2025-09-30. " +
