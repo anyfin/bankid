@@ -18,10 +18,11 @@ import {
   phoneUser,
   problem,
   required,
-  returnUrl,
   type Body,
   type Check,
+  type FieldPath,
   type RequestProblem,
+  formatPath,
 } from "./rules.ts";
 import type { BankIdPath } from "./transport.ts";
 import type {
@@ -193,12 +194,12 @@ const money: Check = (value, field) => {
     !/[0-9]/.test(amount)
   )
     return problem(
-      `${field}.amount`,
+      [...field, "amount"],
       'must be digits with at most one "," as decimal separator, at most 48 characters',
     );
   if (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency))
     return problem(
-      `${field}.currency`,
+      [...field, "currency"],
       "must be an ISO 4217 alphabetic currency code, such as SEK",
     );
   return undefined;
@@ -221,31 +222,34 @@ const riskFlagList: Check = (value, field) => {
  * by the spec for backward compatibility, at most 40 characters) and
  * `nameB64`.
  */
-const namedRecipient = (recipient: Body, path: string) => {
+const namedRecipient = (recipient: Body, path: FieldPath) => {
   if (recipient.nameB64 !== undefined && recipient.name !== undefined)
-    return problem(`${path}.name`, "must not be given together with nameB64");
+    return problem(
+      [...path, "name"],
+      "must not be given together with nameB64",
+    );
   if (recipient.name !== undefined)
     return typeof recipient.name === "string" &&
       codePoints(recipient.name) <= 40
       ? undefined
-      : problem(`${path}.name`, "must be a string of at most 40 characters");
+      : problem([...path, "name"], "must be a string of at most 40 characters");
   return fields(recipient, path, [["nameB64", required(recipientName)]]);
 };
 
 /** `RecipientBankgiro` and the other account recipients, and `RecipientGenericBulk`. */
-const accountRecipient = (recipient: Body, path: string) =>
+const accountRecipient = (recipient: Body, path: FieldPath) =>
   fields(recipient, path, [
     ["accountNumber", required(accountNumber)],
     ["nameB64", optional(recipientName)],
   ]);
 
 /** `RecipientDirect`: at least one of its four fields. */
-const directRecipient = (recipient: Body, path: string) => {
+const directRecipient = (recipient: Body, path: FieldPath) => {
   const any = ["nameB64", "legalNameB64", "accountNumber", "phoneNumber"];
   if (any.every(name => recipient[name] === undefined))
     return problem(
       path,
-      "needs at least one of nameB64, legalNameB64, accountNumber and phoneNumber",
+      "needs at least one of name, legalName, accountNumber and phoneNumber",
     );
   return fields(recipient, path, [
     ["nameB64", optional(recipientName)],
@@ -282,18 +286,18 @@ const transaction =
     const type = value.transactionType;
     if (!(allowed as readonly unknown[]).includes(type))
       return problem(
-        `${path}.transactionType`,
+        [...path, "transactionType"],
         `must be ${oneOf(allowed)} on this endpoint`,
       );
     const rule = transactionRules[type as TransactionType];
     const recipient = value.recipient;
     if (!isObject(recipient))
       return problem(
-        `${path}.recipient`,
+        [...path, "recipient"],
         recipient === undefined ? "is required" : "must be an object",
       );
     return (
-      recipientChecks[rule.recipient](recipient, `${path}.recipient`) ??
+      recipientChecks[rule.recipient](recipient, [...path, "recipient"]) ??
       fields(value, path, [
         ["money", presence(rule.money, money, type as string)],
         ["date", presence(rule.date, date, type as string)],
@@ -317,7 +321,7 @@ const list =
     if (!Array.isArray(value) || value.length < min || value.length > max)
       return problem(field, `must be an array of ${min} to ${max} ${noun}`);
     for (const [index, item] of value.entries()) {
-      const found = check(item, `${field}[${index}]`);
+      const found = check(item, [...field, index]);
       if (found !== undefined) return found;
     }
     return undefined;
@@ -329,7 +333,7 @@ const fromAccount: Check = (value, path) => {
   // BankID rejects a fromAccount with both, although the spec's "either
   // nameB64 or accountNumber is required" reads as if both were allowed.
   if ((value.nameB64 === undefined) === (value.accountNumber === undefined))
-    return problem(path, "needs nameB64 or accountNumber, not both");
+    return problem(path, "needs name or accountNumber, not both");
   return fields(value, path, [
     ["nameB64", optional(recipientName)],
     ["accountNumber", optional(accountNumber)],
@@ -345,20 +349,23 @@ const bulkPayment: Check = (value, path) => {
     )
   )
     return problem(
-      `${path}.transactionType`,
+      [...path, "transactionType"],
       `must be ${oneOf(bulkTransactionTypes)} in a bulk payment`,
     );
   // The guides say bulk payments do not support recurring payments, and
   // `TransactionBulk` has no `recurring`.
   if (value.recurring !== undefined)
-    return problem(`${path}.recurring`, "is not supported in a bulk payment");
+    return problem(
+      [...path, "recurring"],
+      "is not supported in a bulk payment",
+    );
   if (!isObject(value.recipient))
     return problem(
-      `${path}.recipient`,
+      [...path, "recipient"],
       value.recipient === undefined ? "is required" : "must be an object",
     );
   return (
-    accountRecipient(value.recipient, `${path}.recipient`) ??
+    accountRecipient(value.recipient, [...path, "recipient"]) ??
     fields(value, path, [
       ["date", required(date)],
       ["money", required(money)],
@@ -392,16 +399,7 @@ const requiredFields: Record<PaymentPath, readonly [string, Check][]> = {
 export const checkPaymentRequired = (
   path: PaymentPath,
   body: Body,
-): RequestProblem | undefined => fields(body, "", requiredFields[path]);
-
-// The phone payment requests have no returnUrl.
-const takesReturnUrl: Record<PaymentPath, boolean> = {
-  "/payment": true,
-  "/payment/bulk": true,
-  "/other/payment": true,
-  "/phone/payment": false,
-  "/phone/payment/bulk": false,
-};
+): RequestProblem | undefined => fields(body, [], requiredFields[path]);
 
 const endpoints: Record<
   PaymentPath,
@@ -419,8 +417,7 @@ const endpoints: Record<
  * Checks a payment request body as sent: the fields the endpoint requires
  * (`endUserIp`, or `callInitiator` and `personalNumber`, or `personalNumber`),
  * `userVisibleTransaction` or `userVisibleTransactionBulk`, `riskFlags`, the
- * payment endpoints' limits on `userVisibleData` and `userNonVisibleData`,
- * the length of `returnUrl` where the endpoint takes one, and no
+ * payment endpoints' limits on `userVisibleData` and `userNonVisibleData`, and no
  * `userVisibleDataFormat` on bulk payments. Returns the first problem, or
  * undefined.
  */
@@ -433,29 +430,34 @@ export const checkPaymentBody = (
     ...requiredFields[path],
     ["userVisibleData", optional(encodedText(1000))],
     ["userNonVisibleData", optional(encodedText(1000))],
-    ...(takesReturnUrl[path]
-      ? [["returnUrl", optional(returnUrl)] as [string, Check]]
-      : []),
   ];
   if ("bulk" in endpoint)
-    return fields(body, "", [
-      ...common,
+    return fields(
+      body,
+      [],
       [
-        "userVisibleDataFormat",
-        // The guides say bulk payments support text but not formatting, and
-        // the bulk request schemas have no `userVisibleDataFormat`.
-        (value, field) =>
-          value === undefined
-            ? undefined
-            : problem(field, "is not supported for bulk payments"),
+        ...common,
+        [
+          "userVisibleDataFormat",
+          // The guides say bulk payments support text but not formatting, and
+          // the bulk request schemas have no `userVisibleDataFormat`.
+          (value, field) =>
+            value === undefined
+              ? undefined
+              : problem(field, "is not supported for bulk payments"),
+        ],
+        ["userVisibleTransactionBulk", required(transactionBulk)],
       ],
-      ["userVisibleTransactionBulk", required(transactionBulk)],
-    ]);
-  return fields(body, "", [
-    ...common,
-    ["riskFlags", optional(riskFlagList)],
-    ["userVisibleTransaction", required(transaction(endpoint.transaction))],
-  ]);
+    );
+  return fields(
+    body,
+    [],
+    [
+      ...common,
+      ["riskFlags", optional(riskFlagList)],
+      ["userVisibleTransaction", required(transaction(endpoint.transaction))],
+    ],
+  );
 };
 
 const base64 = (text: string): string =>
@@ -529,9 +531,20 @@ const encodeBulk = (value: unknown, path: string): unknown => {
   return out;
 };
 
-/** Field names as the public types spell them: `nameB64` becomes `name`. */
-const plainNames = (text: string): string =>
-  text.replace(/\b(name|legalName|thirdPartyInitiator)B64\b/g, "$1");
+/** The public name of each encoded field: `nameB64` is `name`. */
+const plainNames: Record<string, string> = Object.fromEntries(
+  Object.entries(encodedNames).map(([plain, encoded]) => [encoded, plain]),
+);
+
+/**
+ * A problem as the message of the `TypeError` a method throws: the field as
+ * the public types spell it, then the rule.
+ */
+export const problemMessage = (
+  method: string,
+  { path, reason }: RequestProblem,
+): string =>
+  `${method}: ${formatPath(path, name => plainNames[name] ?? name)} ${reason}`;
 
 /**
  * Turns a payment request in the public types into the body BankID expects:
@@ -587,9 +600,6 @@ export const encodePaymentRequest = (
     checkOrderOptions(path, body) ??
     checkPaymentBody(path, body) ??
     checkFormattedText(body);
-  if (found !== undefined)
-    throw new TypeError(
-      `${method}: ${plainNames(`${found.field} ${found.reason}`)}`,
-    );
+  if (found !== undefined) throw new TypeError(problemMessage(method, found));
   return body;
 };

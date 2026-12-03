@@ -14,7 +14,11 @@ import {
   type BankIdEnvironment,
   type CertificateInput,
 } from "./node-transport.ts";
-import { encodePaymentRequest, type PaymentPath } from "./payment.ts";
+import {
+  encodePaymentRequest,
+  problemMessage,
+  type PaymentPath,
+} from "./payment.ts";
 import { checkFormattedText, checkStartBody, type StartPath } from "./rules.ts";
 import type { BankIdPath, BankIdTransport } from "./transport.ts";
 import type {
@@ -617,8 +621,7 @@ export const createBankIdClient = (
   ): Record<string, unknown> => {
     const body = encodeText(method, request);
     const found = checkStartBody(path, body) ?? checkFormattedText(body);
-    if (found !== undefined)
-      throw new TypeError(`${method}: ${found.field} ${found.reason}`);
+    if (found !== undefined) throw new TypeError(problemMessage(method, found));
     return body;
   };
 

@@ -9,6 +9,7 @@ import {
 import {
   checkOrderOptions,
   checkStartBody,
+  formatPath,
   isObject,
   type Body,
   type RequestProblem,
@@ -21,12 +22,19 @@ export { isObject, type Body };
 // personalNumber", so the fake follows the second one's wording.
 const incorrect = (field: string): string => `Incorrect ${field}`;
 
-// A member of `requirement`, `app` or `web` goes by its own name, as BankID
-// names the personal number.
-const details = (found: RequestProblem | undefined): string | undefined =>
-  found === undefined
-    ? undefined
-    : incorrect(found.field.replace(/^(?:requirement|app|web)\./, ""));
+/** Objects whose members the fake names alone, as BankID names the personal number. */
+const namedByMember = new Set(["requirement", "app", "web"]);
+
+const details = (found: RequestProblem | undefined): string | undefined => {
+  if (found === undefined) return undefined;
+  const [top, ...rest] = found.path;
+  const member = rest.at(-1);
+  return incorrect(
+    typeof top === "string" && namedByMember.has(top) && member !== undefined
+      ? String(member)
+      : formatPath(found.path),
+  );
+};
 
 type DetailsCheck = (body: Body) => string | undefined;
 

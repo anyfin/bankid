@@ -6,25 +6,50 @@ import { isIP } from "node:net";
 import type { PaymentPath } from "./payment.ts";
 import { checkSimpleMarkdown } from "./simple-markdown.ts";
 
-/** A broken rule: the field as sent (`a.b[0].c`) and what is wrong with it. */
+/**
+ * Where a field is in the body as sent: its name and its parents' names from
+ * the top, with an array index as a number, such as
+ * `["userVisibleTransactionBulk", "payments", 0, "riskFlags"]`.
+ */
+export type FieldPath = readonly (string | number)[];
+
+/** A broken rule: the field, and what is wrong with it. */
 export interface RequestProblem {
-  field: string;
+  path: FieldPath;
   reason: string;
 }
 
 export type Body = Record<string, unknown>;
 export type Check = (
   value: unknown,
-  field: string,
+  path: FieldPath,
 ) => RequestProblem | undefined;
 
 export const isObject = (value: unknown): value is Body =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-export const problem = (field: string, reason: string): RequestProblem => ({
-  field,
+export const problem = (path: FieldPath, reason: string): RequestProblem => ({
+  path,
   reason,
 });
+
+/**
+ * A field path as text, such as `a.b[0].c`, with each name passed through
+ * `name`.
+ */
+export const formatPath = (
+  path: FieldPath,
+  name: (segment: string) => string = segment => segment,
+): string =>
+  path
+    .map((segment, index) =>
+      typeof segment === "number"
+        ? `[${segment}]`
+        : index === 0
+          ? name(segment)
+          : `.${name(segment)}`,
+    )
+    .join("");
 
 /**
  * Unicode code points, which is what the spec's string lengths count, such as
@@ -64,11 +89,11 @@ export const required =
 /** Runs checks on fields of an object, returning the first problem. */
 export const fields = (
   object: Body,
-  path: string,
+  path: FieldPath,
   list: readonly [string, Check][],
 ): RequestProblem | undefined => {
   for (const [name, check] of list) {
-    const found = check(object[name], path === "" ? name : `${path}.${name}`);
+    const found = check(object[name], [...path, name]);
     if (found !== undefined) return found;
   }
   return undefined;
@@ -171,18 +196,22 @@ const appOrWeb = (body: Body): RequestProblem | undefined => {
     if (value === undefined) continue;
     const members = deviceMembers[kind];
     if (!isObject(value))
-      return problem(kind, `must be an object with at least one of its fields`);
+      return problem(
+        [kind],
+        "must be an object with at least one of its fields",
+      );
     // A member set to undefined is dropped when the body is sent as JSON.
     if (!members.some(([name]) => value[name] !== undefined))
       return problem(
-        kind,
+        [kind],
         `needs at least one of ${members.map(([name]) => name).join(", ")}`,
       );
-    const found = fields(value, kind, members);
+    const found = fields(value, [kind], members);
     if (found !== undefined) return found;
   }
+  // The rule is about the pair, so its path is one name for both.
   if (body.app !== undefined && body.web !== undefined)
-    return problem("app and web", "must not both be sent");
+    return problem(["app and web"], "must not both be sent");
   return undefined;
 };
 
@@ -333,18 +362,22 @@ export const checkOrderOptions = (
       ["returnRisk", optional(boolean)],
     );
   return (
-    fields(body, "", flat) ??
+    fields(body, [], flat) ??
     (takes.takesWebFields ? appOrWeb(body) : undefined) ??
-    fields(body, "", [
+    fields(
+      body,
+      [],
       [
-        "requirement",
-        optional(
-          requirement({
-            takesPersonalNumber: takes.takesRequirementPersonalNumber,
-          }),
-        ),
+        [
+          "requirement",
+          optional(
+            requirement({
+              takesPersonalNumber: takes.takesRequirementPersonalNumber,
+            }),
+          ),
+        ],
       ],
-    ])
+    )
   );
 };
 
@@ -380,7 +413,7 @@ export const checkStartBody = (
   path: StartPath,
   body: Body,
 ): RequestProblem | undefined =>
-  fields(body, "", [...startUser[path], ...startText[path]]) ??
+  fields(body, [], [...startUser[path], ...startText[path]]) ??
   checkOrderOptions(path, body);
 
 /**
@@ -399,7 +432,7 @@ export const checkFormattedText = (body: Body): RequestProblem | undefined => {
   return found === undefined
     ? undefined
     : problem(
-        "userVisibleData",
+        ["userVisibleData"],
         `is not valid simpleMarkdownV1: line ${found.line}: ${found.reason}`,
       );
 };
