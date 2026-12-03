@@ -29,13 +29,8 @@ const isWhitespace = (char: string | undefined): boolean =>
  * opens and closes on the same line, with no whitespace just inside it.
  * Returns the reason for the first problem, or undefined.
  */
-const checkInline = (
-  text: string,
-  { allPlainOrAllBold }: { allPlainOrAllBold?: boolean } = {},
-): string | undefined => {
+const checkInline = (text: string): string | undefined => {
   let open = -1;
-  let bold = 0;
-  let plain = false;
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index];
     if (char === "\\") {
@@ -43,7 +38,6 @@ const checkInline = (
       if (next === undefined || !escapable.has(next))
         return "a \\ may only come before one of # + | * - \\";
       index += 1;
-      if (open === -1) plain = true;
       continue;
     }
     if (char === "*") {
@@ -58,17 +52,11 @@ const checkInline = (
         if (isWhitespace(text[index - 1]))
           return "a * that ends bold text must not follow whitespace";
         open = -1;
-        bold += 1;
       }
       continue;
     }
-    if (open === -1 && !isWhitespace(char)) plain = true;
   }
   if (open !== -1) return "bold text must end with * on the same line";
-  // The guide: in some app versions, a table cell with both plain and bold
-  // text fails.
-  if (allPlainOrAllBold === true && bold > 0 && plain)
-    return "a table cell must be all bold or all plain";
   return undefined;
 };
 
@@ -111,38 +99,22 @@ const checkTableRow = (row: string, table: Table): string | undefined => {
   if (cells.length > 5) return "a table may have at most 5 columns";
   if (table.rows > 0 && cells.length !== table.columns)
     return "every row of a table must have the same number of cells";
-  // The guide: in some app versions, whitespace next to | fails.
-  if (cells.some(cell => isWhitespace(cell[0]) || isWhitespace(cell.at(-1))))
-    return "a table cell must not start or end with whitespace";
   if (table.rows === 1) {
     if (!cells.every(cell => delimiterCell.test(cell)))
       return "the second row of a table must be a delimiter row, such as |---|:---:|";
     return undefined;
   }
   for (const cell of cells) {
-    const reason = checkInline(cell, { allPlainOrAllBold: true });
+    const reason = checkInline(cell);
     if (reason !== undefined) return reason;
   }
   return undefined;
 };
 
 /**
- * Whether the line ends with whitespace right after an unescaped `*`. A scan
- * from the end, not a regex, so a long run of `\` costs linear time.
- */
-const endsWithBoldThenWhitespace = (line: string): boolean => {
-  let end = line.length;
-  while (end > 0 && isWhitespace(line[end - 1])) end -= 1;
-  if (end === line.length || line[end - 1] !== "*") return false;
-  let backslashes = 0;
-  while (line[end - 2 - backslashes] === "\\") backslashes += 1;
-  return backslashes % 2 === 0;
-};
-
-/**
- * Checks text against BankID's Simple Markdown version 1, and against what
- * BankID's guide says fails in some app versions. Returns the first line that
- * breaks a rule and the rule, never the text, or undefined when it is valid.
+ * Checks text against BankID's Simple Markdown version 1. Returns the first
+ * line that breaks a rule and the rule, never the text, or undefined when it
+ * is valid.
  */
 export function checkSimpleMarkdown(
   text: string,
@@ -204,10 +176,6 @@ export function checkSimpleMarkdown(
       default:
         reason = checkInline(line);
     }
-    // The guide: in some app versions, whitespace ending a line after bold
-    // text fails.
-    if (reason === undefined && endsWithBoldThenWhitespace(line))
-      reason = "a line must not end with whitespace after bold text";
     if (reason !== undefined) return at(reason);
   }
   if (table !== undefined && table.rows === 1)
@@ -220,8 +188,8 @@ export function checkSimpleMarkdown(
 
 /**
  * Puts `\` before each of `# + | * - \` in a value, so it shows as written
- * in a Simple Markdown text. Inside bold text or a table cell the value must
- * also be non-empty, with no whitespace at either end. Throws a `TypeError`
+ * in a Simple Markdown text. Inside bold text the value must also be
+ * non-empty, with no whitespace at either end. Throws a `TypeError`
  * for a line break or a character BankID does not allow.
  */
 export function escapeSimpleMarkdown(value: string): string {

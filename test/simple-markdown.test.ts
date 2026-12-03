@@ -44,6 +44,11 @@ describe("checkSimpleMarkdown", () => {
       "# A\u2028B\n+ A\u2029B\n+1 C\u2028D",
     ],
     ["a table cell that is all bold, in two runs", "|*Total* *SEK*|\n|-|"],
+    // BankID's guide says these fail in some versions of the BankID app,
+    // without saying which; the syntax allows them.
+    ["whitespace next to | in a table", "| A |\n|-|"],
+    ["a table cell with plain and bold text", "|A|\n|-|\n|*B* c|"],
+    ["whitespace after bold at the end of a line", "a *b* "],
   ])("accepts %s", (_, text) => {
     expect(checkSimpleMarkdown(text)).toBeUndefined();
   });
@@ -163,24 +168,6 @@ describe("checkSimpleMarkdown", () => {
       "the second row of a table must be a delimiter row, such as |---|:---:|",
     ],
     [
-      "whitespace next to | (fails in some app versions)",
-      "| A |\n|-|",
-      1,
-      "a table cell must not start or end with whitespace",
-    ],
-    [
-      "a cell with plain and bold text (fails in some app versions)",
-      "|A|\n|-|\n|*B* c|",
-      3,
-      "a table cell must be all bold or all plain",
-    ],
-    [
-      "whitespace after bold at the end of a line (fails in some app versions)",
-      "a *b* ",
-      1,
-      "a line must not end with whitespace after bold text",
-    ],
-    [
       "a character above U+FFEF, such as an emoji",
       "ok\nno 😀",
       2,
@@ -198,13 +185,11 @@ describe("checkSimpleMarkdown", () => {
 
   it("checks a long run of backslashes in linear time", () => {
     const started = performance.now();
-    expect(checkSimpleMarkdown(`${"\\\\".repeat(20_000)}*b* `)).toStrictEqual({
+    expect(checkSimpleMarkdown(`${"\\\\".repeat(20_000)}*b*`)).toBeUndefined();
+    expect(checkSimpleMarkdown(`${"\\\\".repeat(20_000)}*b`)).toStrictEqual({
       line: 1,
-      reason: "a line must not end with whitespace after bold text",
+      reason: "bold text must end with * on the same line",
     });
-    expect(
-      checkSimpleMarkdown(`${"\\\\".repeat(20_000)}\\*  `),
-    ).toBeUndefined();
     expect(performance.now() - started).toBeLessThan(200);
   });
 

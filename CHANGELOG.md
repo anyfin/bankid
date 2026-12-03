@@ -4,7 +4,7 @@
 
 ### Added
 
-- Formatted text is checked before sending. When `userVisibleDataFormat` is `"simpleMarkdownV1"`, `auth`, `sign`, their phone forms, `payment`, `phone.payment` and `other.payment` refuse a `userVisibleData` that breaks BankID's Simple Markdown rules with a `TypeError` that gives the line and the rule, never the text. BankID's server accepts such text and the app then fails the order with `userCancel`. The check also refuses what BankID's guide says fails in some app versions: whitespace after bold text at the end of a line, whitespace next to `|` in a table, and a table cell with both plain and bold text.
+- Formatted text is checked before sending. When `userVisibleDataFormat` is `"simpleMarkdownV1"`, `auth`, `sign`, their phone forms, `payment`, `phone.payment` and `other.payment` refuse a `userVisibleData` that breaks BankID's Simple Markdown rules with a `TypeError` that gives the line and the rule, never the text. BankID's server accepts such text and the app then fails the order with `userCancel`.
 - `checkSimpleMarkdown`, the same check as a function, and `escapeSimpleMarkdown`, which escapes a value for use in a formatted text.
 - `startUrl` takes `rpref` on a desktop, a reference BankID puts in the resulting signature. It base64- and URL-encodes it and checks BankID's limit of 8 to 255 bytes.
 - `StepUp`, the type of `requirement.stepUp`, and `SimpleMarkdownProblem`, what `checkSimpleMarkdown` returns.

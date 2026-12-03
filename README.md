@@ -287,9 +287,9 @@ Set `userVisibleDataFormat: "simpleMarkdownV1"` to format `userVisibleData` with
 sign: userVisibleData is not valid simpleMarkdownV1: line 2: bold text must not be empty
 ```
 
-It also refuses what BankID's guide says fails in some versions of the BankID app: whitespace after bold text at the end of a line, whitespace next to `|` in a table, and a table cell with both plain and bold text.
+BankID's guide also says some versions of the BankID app fail on whitespace after bold text at the end of a line, whitespace next to `|` in a table, and a table cell with both plain and bold text. It does not say which versions, and the syntax allows all three, so the client lets them through; avoid them if you can.
 
-Put values such as names and amounts into a formatted text with `escapeSimpleMarkdown`. It escapes the characters with a meaning, so a value shows as written; without it, a phone number such as `+46 70 123 45 67` at the start of a line is list item 46. Inside bold text or a table cell, the value must also be non-empty, with no whitespace at either end. It throws for a value with a line break or a character BankID does not allow, such as an emoji.
+Put values such as names and amounts into a formatted text with `escapeSimpleMarkdown`. It escapes the characters with a meaning, so a value shows as written; without it, a phone number such as `+46 70 123 45 67` at the start of a line is list item 46. Inside bold text, the value must also be non-empty, with no whitespace at either end. It throws for a value with a line break or a character BankID does not allow, such as an emoji.
 
 ```ts
 import { escapeSimpleMarkdown } from "bankid";
