@@ -1367,6 +1367,28 @@ describe("fake BankID transport", () => {
     expect((await send({ path: "toString" })).status).toBe(404);
   });
 
+  it("accepts binary userNonVisibleData but refuses userVisibleData that is not UTF-8", async () => {
+    // "/w==" is the single byte 0xff: valid base64, not valid UTF-8.
+    const binary = await send({
+      path: "/sign",
+      body: {
+        endUserIp,
+        userVisibleData: "QXZ0YWw=",
+        userNonVisibleData: "/w==",
+      },
+    });
+    expect(binary.status).toBe(200);
+    const text = await send({
+      path: "/sign",
+      body: { endUserIp, userVisibleData: "/w==" },
+    });
+    expect(text.status).toBe(400);
+    expect(JSON.parse(text.body as string)).toStrictEqual({
+      errorCode: "invalidParameters",
+      details: "Incorrect userVisibleData",
+    });
+  });
+
   it("answers methodNotAllowed for any method but POST", async () => {
     const response = await send({
       path: "/auth",

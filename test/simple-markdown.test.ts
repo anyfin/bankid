@@ -39,6 +39,11 @@ describe("checkSimpleMarkdown", () => {
     ["CR, LF and CRLF line endings", "a\rb\nc\r\nd"],
     ["tabs and characters up to U+FFEF", "a\tb åäö €   ￯"],
     ["an escaped * before trailing whitespace", "a \\*  "],
+    [
+      "U+2028 and U+2029 in a heading and a list item",
+      "# A\u2028B\n+ A\u2029B\n+1 C\u2028D",
+    ],
+    ["a table cell that is all bold, in two runs", "|*Total* *SEK*|\n|-|"],
   ])("accepts %s", (_, text) => {
     expect(checkSimpleMarkdown(text)).toBeUndefined();
   });

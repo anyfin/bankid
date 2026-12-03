@@ -126,14 +126,23 @@ export const returnUrl: Check = (value, field) =>
     ? undefined
     : problem(field, "must be a string of 1 to 512 characters");
 
-/** A text field as sent: base64-encoded UTF-8, at most `max` characters encoded. */
+/**
+ * A text field as sent, at most `max` characters: base64-encoded UTF-8, or
+ * with `anyBytes` any base64, since the spec lets `userNonVisibleData` hold
+ * binary data such as a hash.
+ */
 export const encodedText =
-  (max: number): Check =>
+  (max: number, { anyBytes = false }: { anyBytes?: boolean } = {}): Check =>
   (value, field) => {
     if (typeof value !== "string") return problem(field, "must be a string");
     if (value === "") return problem(field, "must not be empty");
-    if (decodeText(value) === undefined)
-      return problem(field, "must be base64-encoded UTF-8 text");
+    if (anyBytes ? !base64Pattern.test(value) : decodeText(value) === undefined)
+      return problem(
+        field,
+        anyBytes
+          ? "must be base64-encoded"
+          : "must be base64-encoded UTF-8 text",
+      );
     if (value.length > max)
       return problem(
         field,
@@ -385,19 +394,19 @@ export const checkOrderOptions = (
 const startText: Record<StartPath, readonly [string, Check][]> = {
   "/auth": [
     ["userVisibleData", optional(encodedText(1500))],
-    ["userNonVisibleData", optional(encodedText(1500))],
+    ["userNonVisibleData", optional(encodedText(1500, { anyBytes: true }))],
   ],
   "/phone/auth": [
     ["userVisibleData", optional(encodedText(1500))],
-    ["userNonVisibleData", optional(encodedText(1500))],
+    ["userNonVisibleData", optional(encodedText(1500, { anyBytes: true }))],
   ],
   "/sign": [
     ["userVisibleData", required(encodedText(40_000))],
-    ["userNonVisibleData", optional(encodedText(200_000))],
+    ["userNonVisibleData", optional(encodedText(200_000, { anyBytes: true }))],
   ],
   "/phone/sign": [
     ["userVisibleData", required(encodedText(40_000))],
-    ["userNonVisibleData", optional(encodedText(200_000))],
+    ["userNonVisibleData", optional(encodedText(200_000, { anyBytes: true }))],
   ],
 };
 

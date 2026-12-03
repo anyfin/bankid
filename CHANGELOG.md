@@ -13,7 +13,7 @@
 
 - `auth`, `sign`, `phone.auth` and `phone.sign` check the whole request before sending, as payments already did, with the rules the fake applies: the length of `userVisibleData`, `userNonVisibleData` and `returnUrl`, `userVisibleDataFormat`, `returnRisk`, `web` or `app` but not both and BankID's limits on their fields, and `requirement`. Payments now check `returnRisk`, `web`, `app`, `requirement` and `userVisibleDataFormat` too. A request that BankID would refuse with `invalidParameters` now throws a `TypeError` naming the field and the rule, and nothing is sent.
 - `requirement.stepUp` is typed as `["mrtd"]`, or `mrtd` and `face` in either order, and the client refuses face alone and `stepUp` together with `requirement.mrtd`, as BankID's spec and extra control guide require. Code that passed any other value would have failed at BankID.
-- The fake in `bankid/testing` runs the same rules as the client, so it is a little stricter than before: it refuses text fields that are not valid base64-encoded UTF-8, and a `stepUp` with repeated values.
+- The fake in `bankid/testing` runs the same rules as the client, so it is a little stricter than before: it refuses a `userVisibleData` that is not valid base64-encoded UTF-8, and a `stepUp` with repeated values. `userNonVisibleData` may hold any bytes, as BankID allows.
 
 ### Documentation
 

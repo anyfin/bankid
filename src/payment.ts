@@ -429,7 +429,7 @@ export const checkPaymentBody = (
   const common: [string, Check][] = [
     ...requiredFields[path],
     ["userVisibleData", optional(encodedText(1000))],
-    ["userNonVisibleData", optional(encodedText(1000))],
+    ["userNonVisibleData", optional(encodedText(1000, { anyBytes: true }))],
   ];
   if ("bulk" in endpoint)
     return fields(

@@ -67,7 +67,7 @@ const checkInline = (
   if (open !== -1) return "bold text must end with * on the same line";
   // The guide: in some app versions, a table cell with both plain and bold
   // text fails.
-  if (allPlainOrAllBold === true && bold > 0 && (plain || bold > 1))
+  if (allPlainOrAllBold === true && bold > 0 && plain)
     return "a table cell must be all bold or all plain";
   return undefined;
 };
@@ -172,7 +172,7 @@ export function checkSimpleMarkdown(
     let reason: string | undefined;
     switch (line[0]) {
       case "#": {
-        const heading = /^#{1,3} (.*)$/.exec(line);
+        const heading = /^#{1,3} ([^\r\n]*)$/.exec(line);
         if (heading === null)
           reason = "a heading is one to three #, a space and the heading text";
         else if (/^[ \t]*$/.test(heading[1] as string))
@@ -186,7 +186,7 @@ export function checkSimpleMarkdown(
             "a line that starts with - must be a thematic break, ---; write \\- for a - as text";
         break;
       case "+": {
-        const item = /^\+(0|[1-9][0-9]?)? (.*)$/.exec(line);
+        const item = /^\+(0|[1-9][0-9]?)? ([^\r\n]*)$/.exec(line);
         if (item === null)
           reason =
             "a list item is +, or + and a number from 0 to 99 without leading zeros, then a space and the text; write \\+ for a + as text";
