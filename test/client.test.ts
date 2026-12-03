@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { inspect } from "node:util";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
@@ -281,6 +282,12 @@ describe("auth and sign", () => {
       },
     ],
     [
+      "web whose only field is undefined, which JSON drops",
+      "auth",
+      "web needs at least one of deviceIdentifier, referringDomain, userAgent",
+      { endUserIp: "192.0.2.10", web: { userAgent: undefined } },
+    ],
+    [
       "web without any of its fields",
       "auth",
       "web needs at least one of deviceIdentifier, referringDomain, userAgent",
@@ -363,7 +370,19 @@ describe("auth and sign", () => {
       userVisibleDataFormat: "simpleMarkdownV1",
     });
     await bankid.sign({ endUserIp: "192.0.2.10", userVisibleData: "**1234**" });
-    expect(requests).toHaveLength(2);
+    expect(requests.map(request => request.body)).toEqual([
+      {
+        endUserIp: "192.0.2.10",
+        userVisibleData: Buffer.from(
+          "# Agreement\nI accept agreement *1234*.",
+        ).toString("base64"),
+        userVisibleDataFormat: "simpleMarkdownV1",
+      },
+      {
+        endUserIp: "192.0.2.10",
+        userVisibleData: Buffer.from("**1234**").toString("base64"),
+      },
+    ]);
   });
 
   it("accepts each allowed stepUp, and types the rest as errors", async () => {

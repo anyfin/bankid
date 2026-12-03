@@ -1,10 +1,9 @@
-// The rules BankID's spec states for the fields every order request shares,
-// checked on the request body as sent (text fields base64-encoded). The client
-// runs them before sending and the fake runs them on what it receives, so both
-// refuse the same requests. Problems name the field and the rule, never the
-// value, since values are personal numbers, texts and device data.
+// The spec's rules for the fields every order request shares, checked on the
+// body as sent, by the client before sending and by the fake on receipt.
+// Problems name the field and the rule, never the value.
 import { Buffer } from "node:buffer";
 import { isIP } from "node:net";
+import type { PaymentPath } from "./payment.ts";
 import { checkSimpleMarkdown } from "./simple-markdown.ts";
 
 /** A broken rule: the field as sent (`a.b[0].c`) and what is wrong with it. */
@@ -173,7 +172,8 @@ const appOrWeb = (body: Body): RequestProblem | undefined => {
     const members = deviceMembers[kind];
     if (!isObject(value))
       return problem(kind, `must be an object with at least one of its fields`);
-    if (!members.some(([name]) => Object.hasOwn(value, name)))
+    // A member set to undefined is dropped when the body is sent as JSON.
+    if (!members.some(([name]) => value[name] !== undefined))
       return problem(
         kind,
         `needs at least one of ${members.map(([name]) => name).join(", ")}`,
@@ -213,14 +213,14 @@ const stepUp =
  * at the top level, and their requirement has none.
  */
 const requirement =
-  ({ withPersonalNumber }: { withPersonalNumber: boolean }): Check =>
+  ({ takesPersonalNumber }: { takesPersonalNumber: boolean }): Check =>
   (value, path) => {
     if (!isObject(value)) return problem(path, "must be an object");
     return fields(value, path, [
       [
         "personalNumber",
         optional(
-          withPersonalNumber
+          takesPersonalNumber
             ? personalNumber
             : (_, field) =>
                 problem(
@@ -252,93 +252,101 @@ const requirement =
     ]);
   };
 
-/** What each order endpoint takes besides its own required fields. */
-interface Shape {
-  /** Whether `returnUrl`, `returnRisk`, `web` and `app` are taken. */
-  web: boolean;
-  /** Whether `userVisibleDataFormat` is taken. */
-  format: boolean;
-  /** Whether `requirement.personalNumber` is taken. */
-  requirementPersonalNumber: boolean;
-}
+/** `/auth`, `/sign` and their phone forms. */
+export type StartPath = "/auth" | "/sign" | "/phone/auth" | "/phone/sign";
 
 /** The order endpoints these rules cover. */
-export type OrderPath =
-  | "/auth"
-  | "/sign"
-  | "/phone/auth"
-  | "/phone/sign"
-  | "/payment"
-  | "/payment/bulk"
-  | "/phone/payment"
-  | "/phone/payment/bulk"
-  | "/other/payment";
+export type OrderPath = StartPath | PaymentPath;
 
-const shapes: Record<OrderPath, Shape> = {
-  "/auth": { web: true, format: true, requirementPersonalNumber: true },
-  "/sign": { web: true, format: true, requirementPersonalNumber: true },
-  "/payment": { web: true, format: true, requirementPersonalNumber: true },
+/** The optional fields each order endpoint takes besides its own. */
+interface EndpointFields {
+  /** `returnUrl`, `returnRisk`, `web` and `app`. */
+  takesWebFields: boolean;
+  /** `userVisibleDataFormat`. */
+  takesFormat: boolean;
+  /** `requirement.personalNumber`. */
+  takesRequirementPersonalNumber: boolean;
+}
+
+const endpointFields: Record<OrderPath, EndpointFields> = {
+  "/auth": {
+    takesWebFields: true,
+    takesFormat: true,
+    takesRequirementPersonalNumber: true,
+  },
+  "/sign": {
+    takesWebFields: true,
+    takesFormat: true,
+    takesRequirementPersonalNumber: true,
+  },
+  "/payment": {
+    takesWebFields: true,
+    takesFormat: true,
+    takesRequirementPersonalNumber: true,
+  },
   // The bulk request schemas have no `userVisibleDataFormat`; the payment
   // rules refuse it with their own reason.
   "/payment/bulk": {
-    web: true,
-    format: false,
-    requirementPersonalNumber: true,
+    takesWebFields: true,
+    takesFormat: false,
+    takesRequirementPersonalNumber: true,
   },
   "/other/payment": {
-    web: true,
-    format: true,
-    requirementPersonalNumber: false,
+    takesWebFields: true,
+    takesFormat: true,
+    takesRequirementPersonalNumber: false,
   },
-  "/phone/auth": { web: false, format: true, requirementPersonalNumber: false },
-  "/phone/sign": { web: false, format: true, requirementPersonalNumber: false },
+  "/phone/auth": {
+    takesWebFields: false,
+    takesFormat: true,
+    takesRequirementPersonalNumber: false,
+  },
+  "/phone/sign": {
+    takesWebFields: false,
+    takesFormat: true,
+    takesRequirementPersonalNumber: false,
+  },
   "/phone/payment": {
-    web: false,
-    format: true,
-    requirementPersonalNumber: false,
+    takesWebFields: false,
+    takesFormat: true,
+    takesRequirementPersonalNumber: false,
   },
   "/phone/payment/bulk": {
-    web: false,
-    format: false,
-    requirementPersonalNumber: false,
+    takesWebFields: false,
+    takesFormat: false,
+    takesRequirementPersonalNumber: false,
   },
 };
 
-/**
- * Checks the optional fields an order endpoint shares with the others:
- * `userVisibleDataFormat`, `returnUrl`, `returnRisk`, `app` or `web`, and
- * `requirement`, each only on the endpoints whose schema has it. Returns the
- * first problem, or undefined.
- */
+/** Checks the optional fields an endpoint shares with other order endpoints. */
 export const checkOrderOptions = (
   path: OrderPath,
   body: Body,
 ): RequestProblem | undefined => {
-  const shape = shapes[path];
+  const takes = endpointFields[path];
   const flat: [string, Check][] = [];
-  if (shape.format)
+  if (takes.takesFormat)
     flat.push(["userVisibleDataFormat", optional(userVisibleDataFormat)]);
-  if (shape.web)
+  if (takes.takesWebFields)
     flat.push(
       ["returnUrl", optional(returnUrl)],
       ["returnRisk", optional(boolean)],
     );
   return (
     fields(body, "", flat) ??
-    (shape.web ? appOrWeb(body) : undefined) ??
+    (takes.takesWebFields ? appOrWeb(body) : undefined) ??
     fields(body, "", [
       [
         "requirement",
         optional(
-          requirement({ withPersonalNumber: shape.requirementPersonalNumber }),
+          requirement({
+            takesPersonalNumber: takes.takesRequirementPersonalNumber,
+          }),
         ),
       ],
     ])
   );
 };
-
-/** `/auth`, `/sign` and their phone forms. */
-export type StartPath = "/auth" | "/sign" | "/phone/auth" | "/phone/sign";
 
 // The text the user signs is required; the limits are the spec's.
 const startText: Record<StartPath, readonly [string, Check][]> = {
@@ -367,12 +375,7 @@ const startUser: Record<StartPath, readonly [string, Check][]> = {
   "/phone/sign": phoneUser,
 };
 
-/**
- * Checks an `/auth`, `/sign`, `/phone/auth` or `/phone/sign` request body as
- * sent against the spec: the user fields the endpoint requires, the text
- * fields and their limits, then the shared optional fields. Returns the first
- * problem, or undefined.
- */
+/** Checks an `/auth`, `/sign`, `/phone/auth` or `/phone/sign` request body. */
 export const checkStartBody = (
   path: StartPath,
   body: Body,
@@ -381,10 +384,8 @@ export const checkStartBody = (
   checkOrderOptions(path, body);
 
 /**
- * Checks `userVisibleData` against BankID's Simple Markdown rules when
- * `userVisibleDataFormat` is `"simpleMarkdownV1"`. BankID's server does not:
- * it starts the order, and the app fails it with `userCancel`. So only the
- * client runs this, never the fake. Returns the problem, or undefined.
+ * Checks formatted `userVisibleData` against Simple Markdown. Only the client
+ * runs it: like BankID's server, the fake accepts invalid formatting.
  */
 export const checkFormattedText = (body: Body): RequestProblem | undefined => {
   if (

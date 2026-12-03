@@ -7,12 +7,13 @@
 - Formatted text is checked before sending. When `userVisibleDataFormat` is `"simpleMarkdownV1"`, `auth`, `sign`, their phone forms, `payment`, `phone.payment` and `other.payment` refuse a `userVisibleData` that breaks BankID's Simple Markdown rules with a `TypeError` that gives the line and the rule, never the text. BankID's server accepts such text and the app then fails the order with `userCancel`. The check also refuses what BankID's guide says fails in some app versions: whitespace after bold text at the end of a line, whitespace next to `|` in a table, and a table cell with both plain and bold text.
 - `checkSimpleMarkdown`, the same check as a function, and `escapeSimpleMarkdown`, which escapes a value for use in a formatted text.
 - `startUrl` takes `rpref` on a desktop, a reference BankID puts in the resulting signature. It base64- and URL-encodes it and checks BankID's limit of 8 to 255 bytes.
-- `StepUp`, the type of `requirement.stepUp`.
+- `StepUp`, the type of `requirement.stepUp`, and `SimpleMarkdownProblem`, what `checkSimpleMarkdown` returns.
 
 ### Changed
 
 - `auth`, `sign`, `phone.auth` and `phone.sign` check the whole request before sending, as payments already did, with the rules the fake applies: the length of `userVisibleData`, `userNonVisibleData` and `returnUrl`, `userVisibleDataFormat`, `returnRisk`, `web` or `app` but not both and BankID's limits on their fields, and `requirement`. Payments now check `returnRisk`, `web`, `app`, `requirement` and `userVisibleDataFormat` too. A request that BankID would refuse with `invalidParameters` now throws a `TypeError` naming the field and the rule, and nothing is sent.
-- `requirement.stepUp` is typed as `["mrtd"]` or `["mrtd", "face"]`, and the client refuses face alone and `stepUp` together with `requirement.mrtd`, as BankID's spec and extra control guide require. Code that passed any other value would have failed at BankID.
+- `requirement.stepUp` is typed as `["mrtd"]`, or `mrtd` and `face` in either order, and the client refuses face alone and `stepUp` together with `requirement.mrtd`, as BankID's spec and extra control guide require. Code that passed any other value would have failed at BankID.
+- The fake in `bankid/testing` runs the same rules as the client, so it is a little stricter than before: it refuses text fields that are not valid base64-encoded UTF-8, and a `stepUp` with repeated values.
 
 ### Documentation
 

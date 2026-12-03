@@ -191,6 +191,18 @@ describe("checkSimpleMarkdown", () => {
     expect(checkSimpleMarkdown(text)).toStrictEqual({ line, reason });
   });
 
+  it("checks a long run of backslashes in linear time", () => {
+    const started = performance.now();
+    expect(checkSimpleMarkdown(`${"\\\\".repeat(20_000)}*b* `)).toStrictEqual({
+      line: 1,
+      reason: "a line must not end with whitespace after bold text",
+    });
+    expect(
+      checkSimpleMarkdown(`${"\\\\".repeat(20_000)}\\*  `),
+    ).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
   it("never puts the text in the problem", () => {
     const problem = checkSimpleMarkdown("190010101010 *x");
     expect(JSON.stringify(problem)).not.toContain("190010101010");

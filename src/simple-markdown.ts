@@ -1,10 +1,6 @@
-// BankID's Simple Markdown version 1, the format of `userVisibleData` when
-// `userVisibleDataFormat` is "simpleMarkdownV1", from BankID's guide
-// "Formatting descriptive text: syntax, special characters and rendering".
-// BankID's server accepts invalid text; the app then shows an error and the
-// order fails with `userCancel`. So the client checks the text before sending.
-// The checks also refuse what the guide says fails in some versions of the
-// BankID app. Problems give the line and the rule, never the text.
+// BankID's Simple Markdown version 1, from its guide "Formatting descriptive
+// text: syntax, special characters and rendering". BankID's server accepts
+// invalid text and the app then fails the order, so the client checks it.
 
 /** Where a text breaks BankID's Simple Markdown rules, and which rule. */
 export interface SimpleMarkdownProblem {
@@ -35,7 +31,7 @@ const isWhitespace = (char: string | undefined): boolean =>
  */
 const checkInline = (
   text: string,
-  { plainOrBold }: { plainOrBold?: boolean } = {},
+  { allPlainOrAllBold }: { allPlainOrAllBold?: boolean } = {},
 ): string | undefined => {
   let open = -1;
   let bold = 0;
@@ -71,7 +67,7 @@ const checkInline = (
   if (open !== -1) return "bold text must end with * on the same line";
   // The guide: in some app versions, a table cell with both plain and bold
   // text fails.
-  if (plainOrBold === true && bold > 0 && (plain || bold > 1))
+  if (allPlainOrAllBold === true && bold > 0 && (plain || bold > 1))
     return "a table cell must be all bold or all plain";
   return undefined;
 };
@@ -124,29 +120,29 @@ const checkTableRow = (row: string, table: Table): string | undefined => {
     return undefined;
   }
   for (const cell of cells) {
-    const reason = checkInline(cell, { plainOrBold: true });
+    const reason = checkInline(cell, { allPlainOrAllBold: true });
     if (reason !== undefined) return reason;
   }
   return undefined;
 };
 
-/** Whether the line ends with whitespace right after an unescaped `*`. */
+/**
+ * Whether the line ends with whitespace right after an unescaped `*`. A scan
+ * from the end, not a regex, so a long run of `\` costs linear time.
+ */
 const endsWithBoldThenWhitespace = (line: string): boolean => {
-  const match = /(\\*)\*[ \t]+$/.exec(line);
-  return match !== null && (match[1] as string).length % 2 === 0;
+  let end = line.length;
+  while (end > 0 && isWhitespace(line[end - 1])) end -= 1;
+  if (end === line.length || line[end - 1] !== "*") return false;
+  let backslashes = 0;
+  while (line[end - 2 - backslashes] === "\\") backslashes += 1;
+  return backslashes % 2 === 0;
 };
 
 /**
- * Checks text against BankID's Simple Markdown version 1, the format of
- * `userVisibleData` when `userVisibleDataFormat` is `"simpleMarkdownV1"`.
- * Returns the first line that breaks a rule and the rule, or undefined when
- * the text is valid. It also refuses what BankID's guide says fails in some
- * versions of the BankID app: whitespace after bold text at the end of a
- * line, whitespace next to `|` in a table, and a table cell with both plain
- * and bold text. The problem never holds the text.
- *
- * The client runs this before sending a formatted order, so you only need it
- * to check texts yourself, such as in your own tests.
+ * Checks text against BankID's Simple Markdown version 1, and against what
+ * BankID's guide says fails in some app versions. Returns the first line that
+ * breaks a rule and the rule, never the text, or undefined when it is valid.
  */
 export function checkSimpleMarkdown(
   text: string,
@@ -223,11 +219,10 @@ export function checkSimpleMarkdown(
 }
 
 /**
- * Makes a value safe to put into a Simple Markdown text: puts `\` before each
- * of `# + | * - \`, so the value always shows as written, such as a name with
- * a `*` or an amount that starts with `-`. Throws a `TypeError` for a value
- * with a line break or a character BankID does not allow, since escaping
- * cannot make those part of one line. The error never holds the value.
+ * Puts `\` before each of `# + | * - \` in a value, so it shows as written
+ * in a Simple Markdown text. Inside bold text or a table cell the value must
+ * also be non-empty, with no whitespace at either end. Throws a `TypeError`
+ * for a line break or a character BankID does not allow.
  */
 export function escapeSimpleMarkdown(value: string): string {
   if (typeof value !== "string")

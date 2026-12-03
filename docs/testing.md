@@ -51,7 +51,7 @@ It follows BankID's spec and guides:
 - `auth`, `sign`, `payment` and `payment.bulk` return an `orderRef`, `autoStartToken`, `qrStartToken` and `qrStartSecret`. Phone orders and `other.payment` return only an `orderRef`.
 - A new order starts pending with `outstandingTransaction`.
 - A new order with a personal number, while another order with that personal number is pending, gets `alreadyInProgress`, and the pending order fails with `cancelled`.
-- A final state can be collected once. Then the order is gone and collect gets `invalidParameters` with `details` `"No such order"`. A completed order can be collected for 3 minutes and a failed one for 5.
+- A final state can be collected once. Then the order is gone and collect gets `invalidParameters` with `details` `"No such order"`. A completed order can be collected for 3 minutes and a failed one for 5, and an order nobody opened until 3 minutes and 10 seconds after it started.
 - `cancel` removes the order.
 
 Where BankID's documentation is silent, the fake makes a choice:

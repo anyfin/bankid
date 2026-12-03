@@ -143,28 +143,23 @@ export function saveResult(session: SameDeviceLogin, result: CollectResponse) {
     session.completed = result;
 }
 
-/**
- * The user to log in, or undefined. Called with the nonce from the return
- * page and the IP address that request came from.
- */
+/** The user to log in, or undefined. Called with the nonce from the return page. */
 export function finishLogin(
   session: SameDeviceLogin,
   returnedNonce: string | null,
-  requestIp: string,
 ) {
   if (!verifyReturn({ expected: session.nonce, received: returnedNonce }))
     return undefined;
   const completionData = session.completed?.completionData;
   // The device that completed the order must be the one that started it.
   if (completionData?.device?.ipAddress !== session.endUserIp) return undefined;
-  if (requestIp !== session.endUserIp) return undefined;
   return completionData.user;
 }
 ```
 
 - `createReturnUrl` adds `#nonce=<random>` to your URL, 50 characters. The URL must not have a fragment already. BankID allows at most 512 characters in all, and `createReturnUrl` throws if the result is longer.
 - `verifyReturn` compares in constant time and returns `false` when either value is missing or empty.
-- `finishLogin` checks that `completionData.device.ipAddress`, the address of the device that completed the order, matches the user's IP address as your server saw it when the order started, and when they came back. BankID's [same-device guide](https://developers.bankid.com/use-cases/mobile-bankid-on-the-same-device) asks for this to prevent session fixation. Compare addresses in the same form: behind a proxy, take the user's address from the header your proxy sets, as for `endUserIp`.
+- `finishLogin` checks that `completionData.device.ipAddress`, the address of the device that completed the order, matches the user's IP address as your server saw it when the order started. BankID's [same-device guide](https://developers.bankid.com/use-cases/mobile-bankid-on-the-same-device) asks for this to prevent session fixation. Compare addresses in the same form: behind a proxy, take the user's address from the header your proxy sets, as for `endUserIp`, and write an IPv4-mapped IPv6 address (`::ffff:192.0.2.1`) as IPv4.
 
 In the browser or app:
 
@@ -294,7 +289,7 @@ sign: userVisibleData is not valid simpleMarkdownV1: line 2: bold text must not 
 
 It also refuses what BankID's guide says fails in some versions of the BankID app: whitespace after bold text at the end of a line, whitespace next to `|` in a table, and a table cell with both plain and bold text.
 
-Put values such as names and amounts into a formatted text with `escapeSimpleMarkdown`. It escapes the characters with a meaning, so a value always shows as written; without it, a phone number such as `+46 70 123 45 67` at the start of a line is list item 46. It throws for a value with a line break or a character BankID does not allow, such as an emoji.
+Put values such as names and amounts into a formatted text with `escapeSimpleMarkdown`. It escapes the characters with a meaning, so a value shows as written; without it, a phone number such as `+46 70 123 45 67` at the start of a line is list item 46. Inside bold text or a table cell, the value must also be non-empty, with no whitespace at either end. It throws for a value with a line break or a character BankID does not allow, such as an emoji.
 
 ```ts
 import { escapeSimpleMarkdown } from "bankid";
@@ -343,7 +338,7 @@ export async function approvePurchase(endUserIp: string) {
 
 The request types follow the spec's rules for each transaction type, so TypeScript catches `money` on a non-payment authentication or a transfer without a `date`. Rules a type cannot express, such as lengths and patterns, are checked before sending: the call rejects with a `TypeError` that names the field and the rule, never the value.
 
-`payment.bulk`, `phone.payment`, `phone.payment.bulk` and `other.payment` cover the other cases. Bulk payments, and the newer transaction types and features of `payment`, need BankID app 7.46 or newer; card payments and non-payment authentications do not. See [Payments](docs/payments.md) for every transaction type, endpoint and app version.
+`payment.bulk`, `phone.payment`, `phone.payment.bulk` and `other.payment` cover the other cases. Bulk payments, phone payments, and the newer transaction types and features of `payment` need BankID app 7.46 or newer; card payments and non-payment authentications without them do not. See [Payments](docs/payments.md) for every transaction type, endpoint and app version.
 
 ## Collecting
 

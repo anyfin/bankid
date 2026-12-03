@@ -14,9 +14,8 @@ export interface StartUrlOptions {
   device: StartDevice;
   /**
    * A reference of your own that BankID puts in the resulting signature, such
-   * as a hash of a file the user signs. Desktop only: BankID's mobile apps do
-   * not support it. Pass it as plain text; `startUrl` encodes it as BankID
-   * asks, base64 and then URL-encoded, which must come to 8 to 255 bytes.
+   * as a hash of a file the user signs, as plain text. Desktop only: BankID's
+   * mobile apps do not support it.
    */
   rpref?: string;
 }
@@ -24,11 +23,15 @@ export interface StartUrlOptions {
 const base64Alphabet =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/** The UTF-8 bytes of a string, without Node or `TextEncoder`. */
+/**
+ * The UTF-8 bytes of a string, without Node or `TextEncoder`. A lone surrogate
+ * becomes U+FFFD, as `TextEncoder` does, since it has no UTF-8 form.
+ */
 const utf8 = (text: string): number[] => {
   const bytes: number[] = [];
   for (const char of text) {
-    const code = char.codePointAt(0) as number;
+    const point = char.codePointAt(0) as number;
+    const code = point >= 0xd800 && point <= 0xdfff ? 0xfffd : point;
     if (code < 0x80) bytes.push(code);
     else if (code < 0x800) bytes.push(0xc0 | (code >> 6), 0x80 | (code & 63));
     else if (code < 0x10000)

@@ -1,8 +1,6 @@
-// Request checks for the fake, from the request schemas in BankID's spec.
-// Each check returns the `details` text for an `invalidParameters` error, or
-// undefined when the request is valid. The rules are the ones the client runs
-// before sending, so both refuse the same requests. The fake does not check
-// Simple Markdown, since BankID's server does not either.
+// The fake's request checks: the client's rules, as the `details` text of an
+// `invalidParameters` error. Like BankID's server, the fake does not check
+// Simple Markdown.
 import {
   checkPaymentBody,
   checkPaymentRequired,
@@ -12,55 +10,51 @@ import {
   checkOrderOptions,
   checkStartBody,
   isObject,
-  type OrderPath,
+  type Body,
   type RequestProblem,
   type StartPath,
 } from "../rules.ts";
 
-export type Body = Record<string, unknown>;
-
-export { isObject };
+export { isObject, type Body };
 
 // BankID's only documented details texts are "No such order" and "Incorrect
-// personalNumber", so the fake follows the second one's wording. It names a
-// member of `requirement`, `app` or `web` by its own name, as BankID does for
-// the personal number.
+// personalNumber", so the fake follows the second one's wording.
 const incorrect = (field: string): string => `Incorrect ${field}`;
 
+// A member of `requirement`, `app` or `web` goes by its own name, as BankID
+// names the personal number.
 const details = (found: RequestProblem | undefined): string | undefined =>
   found === undefined
     ? undefined
     : incorrect(found.field.replace(/^(?:requirement|app|web)\./, ""));
 
-type Check = (body: Body) => string | undefined;
+type DetailsCheck = (body: Body) => string | undefined;
 
 const start =
-  (path: StartPath): Check =>
+  (path: StartPath): DetailsCheck =>
   body =>
     details(checkStartBody(path, body));
 
 /** Checks an `/auth` request body. */
-export const checkAuth: Check = start("/auth");
+export const checkAuth: DetailsCheck = start("/auth");
 
 /** Checks a `/sign` request body. */
-export const checkSign: Check = start("/sign");
+export const checkSign: DetailsCheck = start("/sign");
 
 /** Checks a `/phone/auth` request body. */
-export const checkPhoneAuth: Check = start("/phone/auth");
+export const checkPhoneAuth: DetailsCheck = start("/phone/auth");
 
 /** Checks a `/phone/sign` request body. */
-export const checkPhoneSign: Check = start("/phone/sign");
+export const checkPhoneSign: DetailsCheck = start("/phone/sign");
 
 /** Checks a `/collect` or `/cancel` request body. */
-export const checkOrderRef: Check = body =>
+export const checkOrderRef: DetailsCheck = body =>
   typeof body.orderRef === "string" && body.orderRef !== ""
     ? undefined
     : incorrect("orderRef");
 
-// The fields the endpoint requires, then the fields every order shares, then
-// the payment endpoints' own rules, as for the other endpoints.
 const payment =
-  (path: PaymentPath & OrderPath): Check =>
+  (path: PaymentPath): DetailsCheck =>
   body =>
     details(
       checkPaymentRequired(path, body) ??
@@ -69,16 +63,18 @@ const payment =
     );
 
 /** Checks a `/payment` request body. */
-export const checkPayment: Check = payment("/payment");
+export const checkPayment: DetailsCheck = payment("/payment");
 
 /** Checks a `/payment/bulk` request body. */
-export const checkPaymentBulk: Check = payment("/payment/bulk");
+export const checkPaymentBulk: DetailsCheck = payment("/payment/bulk");
 
 /** Checks a `/phone/payment` request body. */
-export const checkPhonePayment: Check = payment("/phone/payment");
+export const checkPhonePayment: DetailsCheck = payment("/phone/payment");
 
 /** Checks a `/phone/payment/bulk` request body. */
-export const checkPhonePaymentBulk: Check = payment("/phone/payment/bulk");
+export const checkPhonePaymentBulk: DetailsCheck = payment(
+  "/phone/payment/bulk",
+);
 
 /** Checks an `/other/payment` request body. */
-export const checkOtherPayment: Check = payment("/other/payment");
+export const checkOtherPayment: DetailsCheck = payment("/other/payment");

@@ -41,9 +41,6 @@ export type PaymentPath = Extract<
   | "/other/payment"
 >;
 
-/** A broken rule: the field as sent (`a.b[0].c`) and what is wrong with it. */
-export type PaymentProblem = RequestProblem;
-
 // Records rather than arrays, so the compiler checks each list against the
 // spec's enum in both directions.
 const keys = <K extends string>(record: Record<K, true>): readonly K[] =>
@@ -395,7 +392,7 @@ const requiredFields: Record<PaymentPath, readonly [string, Check][]> = {
 export const checkPaymentRequired = (
   path: PaymentPath,
   body: Body,
-): PaymentProblem | undefined => fields(body, "", requiredFields[path]);
+): RequestProblem | undefined => fields(body, "", requiredFields[path]);
 
 // The phone payment requests have no returnUrl.
 const takesReturnUrl: Record<PaymentPath, boolean> = {
@@ -425,13 +422,12 @@ const endpoints: Record<
  * payment endpoints' limits on `userVisibleData` and `userNonVisibleData`,
  * the length of `returnUrl` where the endpoint takes one, and no
  * `userVisibleDataFormat` on bulk payments. Returns the first problem, or
- * undefined. The optional fields every order endpoint shares, such as
- * `requirement`, `app` and `web`, are checked by `checkOrderOptions`.
+ * undefined.
  */
 export const checkPaymentBody = (
   path: PaymentPath,
   body: Body,
-): PaymentProblem | undefined => {
+): RequestProblem | undefined => {
   const endpoint = endpoints[path];
   const common: [string, Check][] = [
     ...requiredFields[path],
@@ -566,9 +562,8 @@ export const encodePayment = (request: Body): Body => {
 };
 
 /**
- * Encodes a payment request with {@link encodePayment} and checks it with
- * {@link checkPaymentBody}, `checkOrderOptions` and, for a formatted text,
- * `checkFormattedText`. Throws a `TypeError` prefixed with `method` that
+ * Encodes a payment request with {@link encodePayment} and checks it in the
+ * fake's order, then checks formatted text. Throws a `TypeError` prefixed with `method` that
  * names the field, as the public types spell it, and the rule, for a request
  * BankID would refuse. The message never holds the value.
  */
@@ -588,8 +583,9 @@ export const encodePaymentRequest = (
     throw error;
   }
   const found =
-    checkPaymentBody(path, body) ??
+    checkPaymentRequired(path, body) ??
     checkOrderOptions(path, body) ??
+    checkPaymentBody(path, body) ??
     checkFormattedText(body);
   if (found !== undefined)
     throw new TypeError(

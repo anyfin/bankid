@@ -1,6 +1,6 @@
 // Runs the same-device login sample in README.md itself: a matching nonce
 // alone logs nobody in; the session must also hold the completed result of
-// its own order, completed and returned from the IP address that started it.
+// its own order, completed on a device with the IP address that started it.
 import { beforeAll, expect, it } from "vitest";
 import {
   createBankIdClient,
@@ -24,7 +24,6 @@ interface Sample {
   finishLogin: (
     session: Session,
     returnedNonce: string | null,
-    requestIp: string,
   ) => { personalNumber?: string } | undefined;
 }
 
@@ -52,32 +51,22 @@ it("logs the user in when the nonce matches and the order completed", async () =
   const { session } = await sample.startLogin("192.0.2.1");
   await fake.complete(session.orderRef, { personalNumber: "190010101010" });
   sample.saveResult(session, await bankid.collect(session.orderRef));
-  expect(sample.finishLogin(session, session.nonce, "192.0.2.1")).toMatchObject(
-    {
-      personalNumber: "190010101010",
-    },
-  );
-  expect(
-    sample.finishLogin(session, "another nonce", "192.0.2.1"),
-  ).toBeUndefined();
-  expect(sample.finishLogin(session, null, "192.0.2.1")).toBeUndefined();
+  expect(sample.finishLogin(session, session.nonce)).toMatchObject({
+    personalNumber: "190010101010",
+  });
+  expect(sample.finishLogin(session, "another nonce")).toBeUndefined();
+  expect(sample.finishLogin(session, null)).toBeUndefined();
 });
 
 it("refuses a matching nonce while the order has not completed", async () => {
   const { fake, bankid } = setup();
   const { session } = await sample.startLogin("192.0.2.1");
-  expect(
-    sample.finishLogin(session, session.nonce, "192.0.2.1"),
-  ).toBeUndefined();
+  expect(sample.finishLogin(session, session.nonce)).toBeUndefined();
   sample.saveResult(session, await bankid.collect(session.orderRef));
-  expect(
-    sample.finishLogin(session, session.nonce, "192.0.2.1"),
-  ).toBeUndefined();
+  expect(sample.finishLogin(session, session.nonce)).toBeUndefined();
   await fake.fail(session.orderRef, "userCancel");
   sample.saveResult(session, await bankid.collect(session.orderRef));
-  expect(
-    sample.finishLogin(session, session.nonce, "192.0.2.1"),
-  ).toBeUndefined();
+  expect(sample.finishLogin(session, session.nonce)).toBeUndefined();
 });
 
 it("does not take another order's result", async () => {
@@ -86,19 +75,7 @@ it("does not take another order's result", async () => {
   const other = await bankid.auth({ endUserIp: "192.0.2.1" });
   await fake.complete(other.orderRef, { personalNumber: "190010101010" });
   sample.saveResult(session, await bankid.collect(other.orderRef));
-  expect(
-    sample.finishLogin(session, session.nonce, "192.0.2.1"),
-  ).toBeUndefined();
-});
-
-it("refuses a return from another IP address than the one that started the order", async () => {
-  const { fake, bankid } = setup();
-  const { session } = await sample.startLogin("192.0.2.1");
-  await fake.complete(session.orderRef, { personalNumber: "190010101010" });
-  sample.saveResult(session, await bankid.collect(session.orderRef));
-  expect(
-    sample.finishLogin(session, session.nonce, "198.51.100.7"),
-  ).toBeUndefined();
+  expect(sample.finishLogin(session, session.nonce)).toBeUndefined();
 });
 
 it("refuses an order completed on a device with another IP address", async () => {
@@ -114,7 +91,5 @@ it("refuses an order completed on a device with another IP address", async () =>
       device: { ...result.completionData.device, ipAddress: "198.51.100.7" },
     },
   });
-  expect(
-    sample.finishLogin(session, session.nonce, "192.0.2.1"),
-  ).toBeUndefined();
+  expect(sample.finishLogin(session, session.nonce)).toBeUndefined();
 });

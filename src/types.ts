@@ -22,12 +22,9 @@ export type {
 type Schemas = components["schemas"];
 
 /**
- * `requirement.stepUp`, BankID's extra control: `["mrtd"]` asks the user to
- * confirm their identity with a valid Swedish passport or national ID card,
- * and `["mrtd", "face"]` lets them choose between that and facial
- * recognition. Face alone is not allowed, since biometric processing must be
- * voluntary, and `stepUp` cannot be combined with `requirement.mrtd`. Check
- * `completionData.stepUp` for what the user actually did.
+ * `requirement.stepUp`, BankID's extra control: `["mrtd"]` for an ID document,
+ * or `mrtd` and `face` in either order to let the user choose facial
+ * recognition instead. Not with `requirement.mrtd`.
  */
 export type StepUp =
   readonly ["mrtd"] | readonly ["mrtd", "face"] | readonly ["face", "mrtd"];

@@ -59,6 +59,18 @@ describe("startUrl", () => {
       );
   });
 
+  it("encodes a lone surrogate in rpref as U+FFFD, as TextEncoder does", () => {
+    expect(
+      startUrl({
+        autoStartToken: "abc",
+        device: "desktop",
+        rpref: "abc\ud800def",
+      }),
+    ).toBe(
+      `bankid:///?autostarttoken=abc&rpref=${encodeURIComponent(Buffer.from("abc\ufffddef", "utf8").toString("base64"))}`,
+    );
+  });
+
   it.each([
     [
       "on a phone",

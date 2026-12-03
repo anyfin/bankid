@@ -606,11 +606,11 @@ export const createBankIdClient = (
       )) as Response;
 
   /**
-   * Encodes the text of an `/auth`, `/sign`, `/phone/auth` or `/phone/sign`
-   * request and checks it as sent, as payments are checked. Throws a
-   * `TypeError` naming the field and the rule, never the value.
+   * Encodes an `/auth`, `/sign`, `/phone/auth` or `/phone/sign` request and
+   * checks it as sent. Throws a `TypeError` naming the field and the rule,
+   * never the value.
    */
-  const startBody = (
+  const encodeStartRequest = (
     method: string,
     path: StartPath,
     request: AuthRequest | SignRequest | PhoneAuthRequest | PhoneSignRequest,
@@ -622,7 +622,6 @@ export const createBankIdClient = (
     return body;
   };
 
-  /** `/auth` or `/sign`. */
   const start =
     (method: string, path: "/auth" | "/sign") =>
     async (
@@ -631,11 +630,10 @@ export const createBankIdClient = (
     ): Promise<OrderResponse> =>
       (await call(
         path,
-        startBody(method, path, request),
+        encodeStartRequest(method, path, request),
         callOptions,
       )) as OrderResponse;
 
-  /** `/phone/auth` or `/phone/sign`. */
   const startPhone =
     (method: string, path: "/phone/auth" | "/phone/sign") =>
     async (
@@ -644,7 +642,7 @@ export const createBankIdClient = (
     ): Promise<PhoneOrderResponse> =>
       (await call(
         path,
-        startBody(method, path, request),
+        encodeStartRequest(method, path, request),
         callOptions,
       )) as PhoneOrderResponse;
 

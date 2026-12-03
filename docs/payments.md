@@ -4,7 +4,7 @@ A payment order asks the user to approve one or more transactions in the BankID 
 
 BankID says payments are for banks and third-party payment initiators, such as payment service companies and card issuers: the company that initiates the payment calls BankID. A shop that accepts card payments does not.
 
-Card payments and non-payment authentications with `payment` or `other.payment` work with older BankID apps. Everything else needs BankID app 7.46 or newer, or BankID for computer or card 7.17 or newer: the other transaction types, `recurring`, `payment.bulk`, `phone.payment` and `phone.payment.bulk`. Have a plan for users on older versions. See BankID's [API overview](https://developers.bankid.com/api-references/auth--sign/overview), [payment updates](https://developers.bankid.com/news/payment-updates) and [warnings guide](https://developers.bankid.com/how-to-guides/warnings).
+Card payments and non-payment authentications with `payment` or `other.payment` work with older BankID apps. Everything else needs BankID app 7.46 or newer, or BankID for computer or card 7.17 or newer: the other transaction types, `recurring`, `riskWarning`, `payment.bulk`, `phone.payment` and `phone.payment.bulk`. Have a plan for users on older versions. See BankID's [API overview](https://developers.bankid.com/api-references/auth--sign/overview), [payment updates](https://developers.bankid.com/news/payment-updates) and [warnings guide](https://developers.bankid.com/how-to-guides/warnings).
 
 In the samples, `bankid` is the client from [Create a client](../README.md#create-a-client), imported from `./bankid.js`.
 
