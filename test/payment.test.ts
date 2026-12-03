@@ -980,11 +980,52 @@ const rules: {
     field: "userVisibleTransactionBulk.thirdPartyInitiator",
     reason: "must be at most 40 characters",
   },
+  {
+    source: "payment_request: web or app, not both",
+    method: "payment",
+    request: {
+      ...base.payment,
+      app: { deviceOS: "iOS 18" },
+      web: { userAgent: "Mozilla/5.0" },
+    },
+    field: "app and web",
+    reason: "must not both be sent",
+  },
+  {
+    source: "payment_request_requirement.stepUp: mrtd, or mrtd and face",
+    method: "payment",
+    request: { ...base.payment, requirement: { stepUp: ["face"] } },
+    field: "requirement.stepUp",
+    reason: 'must be ["mrtd"] or ["mrtd", "face"]',
+  },
+  {
+    source:
+      "otherPayment_request_requirement has no personalNumber; it is top level",
+    method: "other.payment",
+    request: {
+      ...base["other.payment"],
+      requirement: { personalNumber },
+    },
+    field: "requirement.personalNumber",
+    reason: "is not taken on this endpoint; send the top-level personalNumber",
+  },
+  {
+    source: "payment_request.returnRisk: boolean",
+    method: "payment.bulk",
+    request: { ...base["payment.bulk"], returnRisk: "yes" },
+    field: "returnRisk",
+    reason: "must be a boolean",
+  },
 ];
 
-/** The spec's name for a field the public types spell without `B64`. */
+/**
+ * The fake's name for a field: the spec's name for one the public types spell
+ * without `B64`, and a member of `requirement`, `app` or `web` by its own name.
+ */
 const specName = (field: string) =>
-  field.replace(/\b(name|legalName|thirdPartyInitiator)$/, "$1B64");
+  field
+    .replace(/\b(name|legalName|thirdPartyInitiator)$/, "$1B64")
+    .replace(/^(?:requirement|app|web)\./, "");
 
 describe("payment rules", () => {
   describe.each(rules)("$source", ({ method, request, field, reason }) => {
@@ -1012,6 +1053,28 @@ describe("payment rules", () => {
         details: `Incorrect ${specName(field)}`,
       });
     });
+  });
+
+  it("refuses formatted text that is not valid Simple Markdown, which the fake accepts as BankID does", async () => {
+    const request = {
+      ...base.payment,
+      userVisibleData: "*unclosed",
+      userVisibleDataFormat: "simpleMarkdownV1",
+    };
+    const { bankid, requests } = recording();
+    const error = await rejection(send(bankid, "payment", request));
+    expect((error as Error).message).toBe(
+      "payment: userVisibleData is not valid simpleMarkdownV1: line 1: bold text must end with * on the same line",
+    );
+    expect(requests).toHaveLength(0);
+    const fake = createFakeBankId();
+    const response = await fake.transport({
+      method: "POST",
+      path: "/payment",
+      body: encodePayment(request),
+      signal: new AbortController().signal,
+    });
+    expect(response.status).toBe(200);
   });
 
   it("accepts the limits themselves", async () => {

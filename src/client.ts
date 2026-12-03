@@ -15,11 +15,11 @@ import {
   type CertificateInput,
 } from "./node-transport.ts";
 import {
-  checkPhoneRequired,
-  checkStartRequired,
   encodePaymentRequest,
+  problemMessage,
   type PaymentPath,
 } from "./payment.ts";
+import { checkFormattedText, checkStartBody, type StartPath } from "./rules.ts";
 import type { BankIdPath, BankIdTransport } from "./transport.ts";
 import type {
   AuthRequest,
@@ -609,33 +609,45 @@ export const createBankIdClient = (
         callOptions,
       )) as Response;
 
-  /** `/auth` or `/sign`: encode the text and check the required fields. */
+  /**
+   * Encodes an `/auth`, `/sign`, `/phone/auth` or `/phone/sign` request and
+   * checks it as sent. Throws a `TypeError` naming the field and the rule,
+   * never the value.
+   */
+  const encodeStartRequest = (
+    method: string,
+    path: StartPath,
+    request: AuthRequest | SignRequest | PhoneAuthRequest | PhoneSignRequest,
+  ): Record<string, unknown> => {
+    const body = encodeText(method, request);
+    const found = checkStartBody(path, body) ?? checkFormattedText(body);
+    if (found !== undefined) throw new TypeError(problemMessage(method, found));
+    return body;
+  };
+
   const start =
     (method: string, path: "/auth" | "/sign") =>
     async (
       request: AuthRequest | SignRequest,
       callOptions?: CallOptions,
-    ): Promise<OrderResponse> => {
-      const body = encodeText(method, request);
-      const found = checkStartRequired(path, body);
-      if (found !== undefined)
-        throw new TypeError(`${method}: ${found.field} ${found.reason}`);
-      return (await call(path, body, callOptions)) as OrderResponse;
-    };
+    ): Promise<OrderResponse> =>
+      (await call(
+        path,
+        encodeStartRequest(method, path, request),
+        callOptions,
+      )) as OrderResponse;
 
-  /** `/phone/auth` or `/phone/sign`: encode the text and check the required fields. */
   const startPhone =
     (method: string, path: "/phone/auth" | "/phone/sign") =>
     async (
       request: PhoneAuthRequest | PhoneSignRequest,
       callOptions?: CallOptions,
-    ): Promise<PhoneOrderResponse> => {
-      const body = encodeText(method, request);
-      const found = checkPhoneRequired(path, body);
-      if (found !== undefined)
-        throw new TypeError(`${method}: ${found.field} ${found.reason}`);
-      return (await call(path, body, callOptions)) as PhoneOrderResponse;
-    };
+    ): Promise<PhoneOrderResponse> =>
+      (await call(
+        path,
+        encodeStartRequest(method, path, request),
+        callOptions,
+      )) as PhoneOrderResponse;
 
   // Each endpoint is a thin function over `call`, so further endpoints are
   // added the same way.

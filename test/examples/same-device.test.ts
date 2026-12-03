@@ -1,6 +1,6 @@
 // Runs the same-device login sample in README.md itself: a matching nonce
 // alone logs nobody in; the session must also hold the completed result of
-// its own order.
+// its own order, completed on a device with the IP address that started it.
 import { beforeAll, expect, it } from "vitest";
 import {
   createBankIdClient,
@@ -13,7 +13,8 @@ import { loadDocSample } from "./doc-sample.ts";
 interface Session {
   orderRef: string;
   nonce: string;
-  completed?: unknown;
+  endUserIp: string;
+  completed?: CollectResponse;
 }
 interface Sample {
   startLogin: (
@@ -74,5 +75,21 @@ it("does not take another order's result", async () => {
   const other = await bankid.auth({ endUserIp: "192.0.2.1" });
   await fake.complete(other.orderRef, { personalNumber: "190010101010" });
   sample.saveResult(session, await bankid.collect(other.orderRef));
+  expect(sample.finishLogin(session, session.nonce)).toBeUndefined();
+});
+
+it("refuses an order completed on a device with another IP address", async () => {
+  const { fake, bankid } = setup();
+  const { session } = await sample.startLogin("192.0.2.1");
+  await fake.complete(session.orderRef, { personalNumber: "190010101010" });
+  const result = await bankid.collect(session.orderRef);
+  if (result.status !== "complete") throw new Error("expected complete");
+  sample.saveResult(session, {
+    ...result,
+    completionData: {
+      ...result.completionData,
+      device: { ...result.completionData.device, ipAddress: "198.51.100.7" },
+    },
+  });
   expect(sample.finishLogin(session, session.nonce)).toBeUndefined();
 });

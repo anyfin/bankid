@@ -26,6 +26,11 @@ export {
   type PfxCredentials,
 } from "./node-transport.ts";
 export {
+  checkSimpleMarkdown,
+  escapeSimpleMarkdown,
+  type SimpleMarkdownProblem,
+} from "./simple-markdown.ts";
+export {
   createReturnUrl,
   qrCode,
   verifyReturn,
@@ -91,6 +96,7 @@ export type {
   RiskWarning,
   SameBankTransaction,
   SignRequest,
+  StepUp,
   TransactionType,
   UserVisibleTransaction,
   UserVisibleTransactionBulk,
