@@ -4,14 +4,16 @@ import * as client from "../src/client/index.ts";
 import * as testing from "../src/testing/index.ts";
 
 describe("entry points", () => {
-  it("exports the client, errors and order helpers from the server entry point", () => {
+  it("exports the client, errors, order and text helpers from the server entry point", () => {
     expect(Object.keys(server).sort()).toEqual([
       "BankIdApiError",
       "BankIdTransportError",
+      "checkSimpleMarkdown",
       "createBankIdClient",
       "createNodeTransport",
       "createReturnUrl",
       "describe",
+      "escapeSimpleMarkdown",
       "qrCode",
       "verifyReturn",
     ]);

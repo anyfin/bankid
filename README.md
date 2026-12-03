@@ -2,7 +2,7 @@
 
 A TypeScript client for the Swedish [BankID](https://www.bankid.com/en/) relying-party API, version 6.0.
 
-It covers every endpoint in BankID's [OpenAPI spec 6.1.11](https://developers.bankid.com/api-references/auth--sign/overview): identification, signing, payments, phone orders, collect and cancel. It also gives you the parts BankID's guides ask you to get right yourself: the animated QR code, the return URL nonce, the recommended user messages, and a fake BankID for tests.
+It covers every endpoint in BankID's [OpenAPI spec 6.1.11](https://developers.bankid.com/api-references/auth--sign/overview): identification, signing, payments, phone orders, collect and cancel. BankID's separate API for [verifying the digital ID card](https://developers.bankid.com/use-cases/verification-of-digital-id-card) is not covered. It also gives you the parts BankID's guides ask you to get right yourself: the animated QR code, the return URL nonce, the recommended user messages, and a fake BankID for tests.
 
 The library has no runtime dependencies and holds no state. You keep the order wherever you like.
 
@@ -88,7 +88,7 @@ BankID starts an order in one of three ways. Pick by where the user's BankID app
 
 Every order then ends the same way: your server [collects](#collecting) it every 2 seconds until it is complete or failed.
 
-It is not always possible to tell whether the user has the BankID app on the device they are using. BankID [recommends](https://developers.bankid.com/use-cases/fallback) offering the other flow as a fallback: a QR code next to "Open BankID on this device", or "Open BankID on this device" next to a QR code. The same order serves both, since `auth` returns an autostart token and the QR code data.
+It is not always possible to tell whether the user has the BankID app on the device they are using. BankID [recommends](https://developers.bankid.com/use-cases/fallback) offering the other flow as a fallback: a QR code next to "Open BankID on this device", or "Open BankID on this device" next to a QR code. The same order serves both, since `auth` returns an autostart token and the QR code data. Start such an order with a `returnUrl`, as in the [same-device flow](#bankid-on-the-same-device), so that a user who opens it on this device is sent back to you.
 
 You cannot start an order with a personal number. `requirement.personalNumber` only limits who may complete it.
 
@@ -118,6 +118,8 @@ import { bankid } from "./bankid.js";
 export interface SameDeviceLogin {
   orderRef: string;
   nonce: string;
+  /** The user's IP address when the order started, as your server saw it. */
+  endUserIp: string;
   /** Saved by your collect when the order completes. */
   completed?: CollectComplete;
 }
@@ -126,7 +128,11 @@ export interface SameDeviceLogin {
 export async function startLogin(endUserIp: string) {
   const { returnUrl, nonce } = createReturnUrl("https://example.com/login");
   const order = await bankid.auth({ endUserIp, returnUrl });
-  const session: SameDeviceLogin = { orderRef: order.orderRef, nonce };
+  const session: SameDeviceLogin = {
+    orderRef: order.orderRef,
+    nonce,
+    endUserIp,
+  };
   // Send only the autostart token to the front end. It needs nothing else.
   return { session, autoStartToken: order.autoStartToken };
 }
@@ -137,20 +143,28 @@ export function saveResult(session: SameDeviceLogin, result: CollectResponse) {
     session.completed = result;
 }
 
-/** The user to log in, or undefined. Called with the nonce from the return page. */
+/**
+ * The user to log in, or undefined. Called with the nonce from the return
+ * page and the IP address that request came from.
+ */
 export function finishLogin(
   session: SameDeviceLogin,
   returnedNonce: string | null,
+  requestIp: string,
 ) {
   if (!verifyReturn({ expected: session.nonce, received: returnedNonce }))
     return undefined;
-  return session.completed?.completionData.user;
+  const completionData = session.completed?.completionData;
+  // The device that completed the order must be the one that started it.
+  if (completionData?.device?.ipAddress !== session.endUserIp) return undefined;
+  if (requestIp !== session.endUserIp) return undefined;
+  return completionData.user;
 }
 ```
 
 - `createReturnUrl` adds `#nonce=<random>` to your URL, 50 characters. The URL must not have a fragment already. BankID allows at most 512 characters in all, and `createReturnUrl` throws if the result is longer.
 - `verifyReturn` compares in constant time and returns `false` when either value is missing or empty.
-- When the order completes, check that `completionData.device.ipAddress` matches the user's IP address as your server sees it. BankID's [same-device guide](https://developers.bankid.com/use-cases/mobile-bankid-on-the-same-device) asks for this to prevent session fixation.
+- `finishLogin` checks that `completionData.device.ipAddress`, the address of the device that completed the order, matches the user's IP address as your server saw it when the order started, and when they came back. BankID's [same-device guide](https://developers.bankid.com/use-cases/mobile-bankid-on-the-same-device) asks for this to prevent session fixation. Compare addresses in the same form: behind a proxy, take the user's address from the header your proxy sets, as for `endUserIp`.
 
 In the browser or app:
 
@@ -176,7 +190,9 @@ export const returnedNonce = new URLSearchParams(location.hash.slice(1)).get(
 
 `startUrl` gives `https://app.bankid.com/?autostarttoken=…` for a phone or tablet and `bankid:///?autostarttoken=…` for a computer, as BankID's [autostart guide](https://developers.bankid.com/how-to-guides/autostart) describes. Telling the two apart is up to you. A native app opens the phone URL too: as a universal link on iOS and with an `ACTION_VIEW` intent on Android.
 
-`startUrl` never adds a `redirect` parameter. BankID has deprecated it and ignores it when the order has a `returnUrl`. A native app passes its own return URL, such as `myapp://login`, to `createReturnUrl`, which adds the nonce.
+`startUrl` never adds a `redirect` parameter. BankID has deprecated it and ignores it when the order has a `returnUrl`. A native app passes its own return URL, such as `myapp://login`, to `createReturnUrl`, which adds the nonce. BankID's Android sample appends `&redirect=null`, which closes the BankID app without opening a URL, so the app behind it comes back into focus; append it yourself only if your app starts orders without a `returnUrl`.
+
+On a computer, `startUrl` also takes `rpref`, a reference of your own that BankID puts in the resulting signature, such as a hash of a file the user signs. Pass it as plain text; `startUrl` base64- and URL-encodes it, and throws if that comes to fewer than 8 or more than 255 bytes. BankID's mobile apps do not support it, so `startUrl` refuses it with `device: "phone"`.
 
 If the user's desktop BankID app is too old to read the return URL from the order, BankID cancels the order and asks the user to update.
 
@@ -266,7 +282,41 @@ export async function startSigning(endUserIp: string) {
 }
 ```
 
-Text fields are plain strings. The library base64-encodes them. Set `userVisibleDataFormat: "simpleMarkdownV1"` to use BankID's [formatting](https://developers.bankid.com/how-to-guides/formatting-text/overview). BankID accepts text with invalid formatting, such as `**bold**` for `*bold*`; the app then shows an error and the order fails with `userCancel`, so test your texts in BankID's [test portal](https://developers.bankid.com/test-portal/testing/test-formatted-descriptive-text).
+Text fields are plain strings. The library base64-encodes them.
+
+### Formatted text
+
+Set `userVisibleDataFormat: "simpleMarkdownV1"` to format `userVisibleData` with BankID's [Simple Markdown](https://developers.bankid.com/how-to-guides/formatting-text/overview): headings, bold text, lists, tables and thematic breaks. BankID's server accepts text with invalid formatting, such as `**bold**` for `*bold*`; the app then shows an error and the order fails with `userCancel`, which looks to you like the user cancelled. So the client checks formatted text before sending and throws a `TypeError` that gives the line and the rule, never the text:
+
+```text
+sign: userVisibleData is not valid simpleMarkdownV1: line 2: bold text must not be empty
+```
+
+It also refuses what BankID's guide says fails in some versions of the BankID app: whitespace after bold text at the end of a line, whitespace next to `|` in a table, and a table cell with both plain and bold text.
+
+Put values such as names and amounts into a formatted text with `escapeSimpleMarkdown`. It escapes the characters with a meaning, so a value always shows as written; without it, a phone number such as `+46 70 123 45 67` at the start of a line is list item 46. It throws for a value with a line break or a character BankID does not allow, such as an emoji.
+
+```ts
+import { escapeSimpleMarkdown } from "bankid";
+import { bankid } from "./bankid.js";
+
+export async function signAgreement(
+  endUserIp: string,
+  name: string,
+  agreementNumber: string,
+) {
+  return bankid.sign({
+    endUserIp,
+    userVisibleDataFormat: "simpleMarkdownV1",
+    userVisibleData: [
+      "# Loan agreement",
+      `I, ${escapeSimpleMarkdown(name)}, accept agreement *${escapeSimpleMarkdown(agreementNumber)}*.`,
+    ].join("\n"),
+  });
+}
+```
+
+`checkSimpleMarkdown(text)` runs the same check and returns `{ line, reason }` or `undefined`, for checking your texts in your own tests. The check follows BankID's [syntax guide](https://developers.bankid.com/how-to-guides/formatting-text/syntax-special-characters-and-rendering); to see how a text renders, use BankID's [test portal](https://developers.bankid.com/test-portal/testing/test-formatted-descriptive-text). If you sign formatted text, keep `userVisibleDataFormat` with the text for your records: the signature holds the text exactly as you sent it and marks it as formatted.
 
 ## Payments
 
@@ -293,7 +343,7 @@ export async function approvePurchase(endUserIp: string) {
 
 The request types follow the spec's rules for each transaction type, so TypeScript catches `money` on a non-payment authentication or a transfer without a `date`. Rules a type cannot express, such as lengths and patterns, are checked before sending: the call rejects with a `TypeError` that names the field and the rule, never the value.
 
-`payment.bulk`, `phone.payment`, `phone.payment.bulk` and `other.payment` cover the other cases. Payment orders need BankID app 7.46 or newer. See [Payments](docs/payments.md) for every transaction type and endpoint.
+`payment.bulk`, `phone.payment`, `phone.payment.bulk` and `other.payment` cover the other cases. Bulk payments, and the newer transaction types and features of `payment`, need BankID app 7.46 or newer; card payments and non-payment authentications do not. See [Payments](docs/payments.md) for every transaction type, endpoint and app version.
 
 ## Collecting
 
@@ -307,9 +357,9 @@ Collect an order every 2 seconds until its status is `complete` or `failed`, the
 | `complete` | `completionData` | The user is done. Check `completionData` and keep it for your records. |
 | `failed`   | `hintCode`?      | Show the message. Start a new order if the user wants to try again.    |
 
-BankID returns a final status once. After that, and once an order is too old, collect fails with `invalidParameters`. Completed orders can be collected for 3 minutes and failed ones for 5.
+BankID returns a final status once. After that, and once an order is too old, collect fails with `invalidParameters`. Completed orders can be collected for 3 minutes and failed ones for 5. An order that times out because the user never opened it can be collected for 3 minutes and 10 seconds.
 
-`completionData` holds `user` (personal number and name), `device`, `bankIdIssueDate`, `stepUp`, `risk` when you asked for it, and the `signature` and `ocspResponse`. BankID asks you to keep it for audit. Hint codes are open strings: BankID may add new ones without notice, and [`describe`](#errors-and-user-messages) handles them. BankID's spec does not require a hint code, so `hintCode` is optional; `describe` handles a missing one as an unknown one.
+`completionData` holds `user` (personal number and name), `device`, `bankIdIssueDate`, `stepUp`, `risk` when you asked for it, and the `signature` and `ocspResponse`. BankID asks you to keep it for audit. BankID has already verified the signature and its certificates, so you do not need to verify them; to do so anyway, follow BankID's [guide to verifying signatures](https://developers.bankid.com/how-to-guides/verifying-signatures). Hint codes are open strings: BankID may add new ones without notice, and [`describe`](#errors-and-user-messages) handles them. BankID's spec does not require a hint code, so `hintCode` is optional; `describe` handles a missing one as an unknown one.
 
 ### In a single process: `watch`
 
@@ -436,9 +486,30 @@ export function acceptRisk({ risk }: CompletionData): boolean {
 ```
 
 - Send `web` from a web page or `app` from your own app (`appIdentifier`, `deviceOS`, `deviceModelName`, `deviceIdentifier`), not both. `deviceIdentifier` must not be a session cookie; use a separate long-lived value or a hash of one.
+- `app.appIdentifier` must be your app's real identifier, such as its bundle ID: BankID warns that a wrong value can get legitimate orders blocked. `web.referringDomain` may only hold `0-9`, `a-z`, `.` and `-`, so write an international domain name in punycode.
 - `risk` is in `completionData` when the order completes: `"low"`, `"moderate"` or `"high"`, or missing when BankID could not calculate it. BankID's guide calls the middle level "medium"; the API sends `"moderate"`. The type, `RiskLevel`, also allows any other string, since BankID may add levels; the sample above accepts only the levels it knows.
-- For a "moderate" risk you can start a new order with `requirement: { stepUp: ["mrtd"] }`, BankID's [extra control](https://developers.bankid.com/how-to-guides/extra-control).
+- For a "moderate" risk you can start a new order with an [extra control](#extra-control).
 - Phone orders have no risk indication.
+
+### Extra control
+
+`requirement.stepUp` asks the user for BankID's [extra control](https://developers.bankid.com/how-to-guides/extra-control): `["mrtd"]` to confirm their identity with a valid Swedish passport or national ID card, or `["mrtd", "face"]` to let them choose between that and facial recognition. Face alone is not allowed, since biometric processing must be voluntary, and `stepUp` cannot be combined with `requirement.mrtd`. The type allows only these values, and the client refuses others before sending. BankID asks you to use it with care, only where the risk calls for it.
+
+```ts
+import type { CompletionData } from "bankid";
+import { bankid } from "./bankid.js";
+
+/** Lets the user choose between their ID document and facial recognition. */
+export async function startWithExtraControl(endUserIp: string) {
+  return bankid.auth({ endUserIp, requirement: { stepUp: ["mrtd", "face"] } });
+}
+
+/** Whether the completed order included the extra control asked for above. */
+export const passedExtraControl = ({ stepUp }: CompletionData): boolean =>
+  stepUp?.mrtd === true || stepUp?.face === true;
+```
+
+When the order completes, check `completionData.stepUp` before you rely on it: `mrtd` is true when an ID document check was performed, and `face` when the user confirmed with facial recognition. A BankID app that does not support the extra control fails the order with `notSupportedByUserApp`.
 
 ## Errors and user messages
 
@@ -459,7 +530,7 @@ What they contain, so you can decide what to log:
 
 `retryable` is true only for `maintenance`, the one error BankID's [errors guide](https://developers.bankid.com/api-references/errors) lets you retry without telling the user. Do not retry anything else automatically. `watch` retries `maintenance` for you, up to 5 times in a row.
 
-Bad arguments throw a `TypeError` that names the field, never its value, before anything is sent: a missing environment, an `auth`, `sign`, `payment` or `payment.bulk` without an IP address as `endUserIp`, a `phone.auth` or `phone.sign` without `callInitiator` as `"user"` or `"RP"` or a 12-digit `personalNumber`, a `sign` or `phone.sign` without `userVisibleData`, or a payment BankID would refuse.
+Bad arguments throw a `TypeError` that names the field and the rule, never its value, before anything is sent: a missing environment, or a request BankID's spec says it would refuse. The client checks every order request as the fake does: the fields each endpoint requires, such as `endUserIp` or `callInitiator` and `personalNumber`; the length of `userVisibleData`, `userNonVisibleData` and `returnUrl`; `userVisibleDataFormat` and `returnRisk`; `web` or `app`, not both, with BankID's limits on their fields; and `requirement`, including `stepUp`. It also checks [formatted text](#formatted-text) and the rules for [payments](docs/payments.md#checks-before-sending). Login text is limited to 1500 characters once base64-encoded, about 1100 bytes of UTF-8, and signing text to 40 000.
 
 ```ts
 import { BankIdApiError, BankIdTransportError, describe } from "bankid";

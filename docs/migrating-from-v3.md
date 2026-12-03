@@ -405,7 +405,7 @@ These are the members of `BankIdClient` and `BankIdClientV6`.
 - `userVisibleData` or `userNonVisibleData` that is not a string, on every method.
 - A payment request that breaks a rule in BankID's spec; [Payments](payments.md#checks-before-sending) lists them.
 
-Everything else, including `userVisibleDataFormat`, `requirement` and `returnUrl` on `auth` and `sign`, is checked by BankID, which answers with a `BankIdApiError` whose `errorCode` is `invalidParameters`.
+Since 4.1, every order request is checked before sending as the fake checks it, including `userVisibleDataFormat`, `requirement`, `web`, `app` and the lengths of `returnUrl` and the text fields on `auth` and `sign`, and formatted text against BankID's Simple Markdown rules; see [Errors and user messages](../README.md#errors-and-user-messages). What remains is checked by BankID, which answers with a `BankIdApiError` whose `errorCode` is `invalidParameters`.
 
 ## Response fields
 

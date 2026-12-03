@@ -15,6 +15,7 @@ import {
   type FailedHintCode,
   type KnownRiskLevel,
   type PendingHintCode,
+  type AuthRequest,
   type PhoneAuthRequest,
   type PhoneOrderResponse,
   type RiskLevel,
@@ -230,6 +231,105 @@ describe("auth and sign", () => {
       "userVisibleData must not be empty",
       { endUserIp: "192.0.2.10", userVisibleData: "" },
     ],
+    [
+      "auth with userVisibleData over 1500 characters once encoded",
+      "auth",
+      "userVisibleData must be at most 1500 characters once base64-encoded",
+      { endUserIp: "192.0.2.10", userVisibleData: "x".repeat(1126) },
+    ],
+    [
+      "auth with userNonVisibleData over 1500 characters once encoded",
+      "auth",
+      "userNonVisibleData must be at most 1500 characters once base64-encoded",
+      { endUserIp: "192.0.2.10", userNonVisibleData: "x".repeat(1126) },
+    ],
+    [
+      "sign with userVisibleData over 40000 characters once encoded",
+      "sign",
+      "userVisibleData must be at most 40000 characters once base64-encoded",
+      { endUserIp: "192.0.2.10", userVisibleData: "x".repeat(30_001) },
+    ],
+    [
+      "an unknown userVisibleDataFormat",
+      "auth",
+      'userVisibleDataFormat must be "plaintext" or "simpleMarkdownV1"',
+      { endUserIp: "192.0.2.10", userVisibleDataFormat: "markdown" },
+    ],
+    [
+      "a returnUrl over 512 characters",
+      "auth",
+      "returnUrl must be a string of 1 to 512 characters",
+      {
+        endUserIp: "192.0.2.10",
+        returnUrl: `https://example.com/${"a".repeat(500)}`,
+      },
+    ],
+    [
+      "a returnRisk that is not a boolean",
+      "auth",
+      "returnRisk must be a boolean",
+      { endUserIp: "192.0.2.10", returnRisk: "yes" },
+    ],
+    [
+      "both app and web",
+      "auth",
+      "app and web must not both be sent",
+      {
+        endUserIp: "192.0.2.10",
+        app: { deviceOS: "iOS 18" },
+        web: { userAgent: "Mozilla/5.0" },
+      },
+    ],
+    [
+      "web without any of its fields",
+      "auth",
+      "web needs at least one of deviceIdentifier, referringDomain, userAgent",
+      { endUserIp: "192.0.2.10", web: {} },
+    ],
+    [
+      "a referringDomain with capital letters",
+      "auth",
+      "web.referringDomain may only hold 0-9, a-z, . and -; write an international domain name in punycode",
+      { endUserIp: "192.0.2.10", web: { referringDomain: "Example.com" } },
+    ],
+    [
+      "an app deviceIdentifier over 64 characters",
+      "auth",
+      "app.deviceIdentifier must be a string of 1 to 64 characters",
+      { endUserIp: "192.0.2.10", app: { deviceIdentifier: "x".repeat(65) } },
+    ],
+    [
+      "a requirement personal number that is not 12 digits",
+      "auth",
+      "requirement.personalNumber must be 12 digits",
+      { endUserIp: "192.0.2.10", requirement: { personalNumber: "1234" } },
+    ],
+    [
+      "stepUp with face alone",
+      "auth",
+      'requirement.stepUp must be ["mrtd"] or ["mrtd", "face"]',
+      { endUserIp: "192.0.2.10", requirement: { stepUp: ["face"] } },
+    ],
+    [
+      "stepUp together with mrtd",
+      "sign",
+      "requirement.stepUp must not be sent together with requirement.mrtd",
+      {
+        endUserIp: "192.0.2.10",
+        userVisibleData: "Avtal",
+        requirement: { stepUp: ["mrtd"], mrtd: true },
+      },
+    ],
+    [
+      "formatted text that is not valid Simple Markdown",
+      "sign",
+      "userVisibleData is not valid simpleMarkdownV1: line 2: bold text must not be empty",
+      {
+        endUserIp: "192.0.2.10",
+        userVisibleData: "# Agreement\n**1234**",
+        userVisibleDataFormat: "simpleMarkdownV1",
+      },
+    ],
   ] as const)(
     "refuses %s before sending, naming only the field",
     async (_, method, rule, request) => {
@@ -253,6 +353,36 @@ describe("auth and sign", () => {
       expect((error as Error).message).toBe(`${method} needs a request object`);
     }
     expect(requests).toHaveLength(0);
+  });
+
+  it("sends valid formatted text, and plain text with markdown characters as it is", async () => {
+    const { bankid, requests } = clientWith(() => json(200, order));
+    await bankid.sign({
+      endUserIp: "192.0.2.10",
+      userVisibleData: "# Agreement\nI accept agreement *1234*.",
+      userVisibleDataFormat: "simpleMarkdownV1",
+    });
+    await bankid.sign({ endUserIp: "192.0.2.10", userVisibleData: "**1234**" });
+    expect(requests).toHaveLength(2);
+  });
+
+  it("accepts each allowed stepUp, and types the rest as errors", async () => {
+    const { bankid, requests } = clientWith(() => json(200, order));
+    await bankid.auth({
+      endUserIp: "192.0.2.10",
+      requirement: { stepUp: ["mrtd"] },
+    });
+    await bankid.auth({
+      endUserIp: "192.0.2.10",
+      requirement: { stepUp: ["mrtd", "face"] },
+    });
+    expect(requests).toHaveLength(2);
+    expectTypeOf<{ stepUp: ["face"] }>().not.toMatchTypeOf<
+      NonNullable<AuthRequest["requirement"]>
+    >();
+    expectTypeOf<{ stepUp: string[] }>().not.toMatchTypeOf<
+      NonNullable<AuthRequest["requirement"]>
+    >();
   });
 
   it("accepts an IPv6 endUserIp", async () => {

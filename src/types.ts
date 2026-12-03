@@ -21,6 +21,23 @@ export type {
 
 type Schemas = components["schemas"];
 
+/**
+ * `requirement.stepUp`, BankID's extra control: `["mrtd"]` asks the user to
+ * confirm their identity with a valid Swedish passport or national ID card,
+ * and `["mrtd", "face"]` lets them choose between that and facial
+ * recognition. Face alone is not allowed, since biometric processing must be
+ * voluntary, and `stepUp` cannot be combined with `requirement.mrtd`. Check
+ * `completionData.stepUp` for what the user actually did.
+ */
+export type StepUp =
+  readonly ["mrtd"] | readonly ["mrtd", "face"] | readonly ["face", "mrtd"];
+
+/** A requirement schema with `stepUp` typed as {@link StepUp}. */
+type WithStepUp<Requirement> = Omit<Requirement, "stepUp"> & {
+  /** BankID's extra control; see {@link StepUp}. */
+  stepUp?: StepUp;
+};
+
 /** Fields BankID expects base64-encoded, which this library encodes for you. */
 type EncodedText = "userVisibleData" | "userNonVisibleData";
 
@@ -34,7 +51,7 @@ export interface AuthRequest extends Omit<
   /** Data not shown to the user, as plain text. The library base64-encodes it. */
   userNonVisibleData?: string;
   /** Conditions the user and their BankID must meet to complete the order. */
-  requirement?: Schemas["auth_request_requirement"];
+  requirement?: WithStepUp<Schemas["auth_request_requirement"]>;
 }
 
 /** Request for {@link BankIdClient.sign}. */
@@ -47,7 +64,7 @@ export interface SignRequest extends Omit<
   /** Data not shown to the user, as plain text. The library base64-encodes it. */
   userNonVisibleData?: string;
   /** Conditions the user and their BankID must meet to complete the order. */
-  requirement?: Schemas["sign_request_requirement"];
+  requirement?: WithStepUp<Schemas["sign_request_requirement"]>;
 }
 
 /** Response to starting an auth or sign order. */
@@ -69,7 +86,7 @@ export interface PhoneAuthRequest extends Omit<
   /** Data not shown to the user, as plain text. The library base64-encodes it. */
   userNonVisibleData?: string;
   /** Conditions the user and their BankID must meet to complete the order. */
-  requirement?: Schemas["phoneAuth_request_requirement"];
+  requirement?: WithStepUp<Schemas["phoneAuth_request_requirement"]>;
 }
 
 /** Request for {@link BankIdPhoneClient.sign}. */
@@ -82,7 +99,7 @@ export interface PhoneSignRequest extends Omit<
   /** Data not shown to the user, as plain text. The library base64-encodes it. */
   userNonVisibleData?: string;
   /** Conditions the user and their BankID must meet to complete the order. */
-  requirement?: Schemas["phoneSign_request_requirement"];
+  requirement?: WithStepUp<Schemas["phoneSign_request_requirement"]>;
 }
 
 /**
@@ -321,7 +338,7 @@ export interface PaymentRequest extends Omit<
   /** The payment the user approves. */
   userVisibleTransaction: UserVisibleTransaction;
   /** Conditions the user and their BankID must meet to complete the order. */
-  requirement?: Schemas["payment_request_requirement"];
+  requirement?: WithStepUp<Schemas["payment_request_requirement"]>;
 }
 
 /**
@@ -339,7 +356,7 @@ export interface PaymentBulkRequest extends Omit<
   /** The payments the user approves. */
   userVisibleTransactionBulk: UserVisibleTransactionBulk;
   /** Conditions the user and their BankID must meet to complete the order. */
-  requirement?: Schemas["payment_request_requirement"];
+  requirement?: WithStepUp<Schemas["payment_request_requirement"]>;
 }
 
 /** Request for {@link BankIdPhonePaymentClient}. */
@@ -354,7 +371,7 @@ export interface PhonePaymentRequest extends Omit<
   /** The payment the user approves. */
   userVisibleTransaction: UserVisibleTransaction;
   /** Conditions the user and their BankID must meet to complete the order. */
-  requirement?: Schemas["phoneSign_request_requirement"];
+  requirement?: WithStepUp<Schemas["phoneSign_request_requirement"]>;
 }
 
 /**
@@ -372,7 +389,7 @@ export interface PhonePaymentBulkRequest extends Omit<
   /** The payments the user approves. */
   userVisibleTransactionBulk: UserVisibleTransactionBulk;
   /** Conditions the user and their BankID must meet to complete the order. */
-  requirement?: Schemas["phoneSign_request_requirement"];
+  requirement?: WithStepUp<Schemas["phoneSign_request_requirement"]>;
 }
 
 /**
@@ -390,7 +407,7 @@ export interface OtherPaymentRequest extends Omit<
   /** The card payment or non-payment authentication the user approves. */
   userVisibleTransaction: CardTransaction | NpaTransaction;
   /** Conditions the user and their BankID must meet to complete the order. */
-  requirement?: Schemas["otherPayment_request_requirement"];
+  requirement?: WithStepUp<Schemas["otherPayment_request_requirement"]>;
 }
 
 /**

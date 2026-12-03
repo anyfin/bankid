@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { describe, expect, it } from "vitest";
 import { startUrl } from "../src/client/index.ts";
 
@@ -33,6 +34,51 @@ describe("startUrl", () => {
       expect([...new URL(url).searchParams.keys()]).toEqual(["autostarttoken"]);
     },
   );
+
+  it("adds rpref on a desktop, base64- and then URL-encoded", () => {
+    const rpref = "file-sha256:åäö+/=";
+    const url = startUrl({ autoStartToken: "abc", device: "desktop", rpref });
+    const expected = encodeURIComponent(
+      Buffer.from(rpref, "utf8").toString("base64"),
+    );
+    expect(url).toBe(`bankid:///?autostarttoken=abc&rpref=${expected}`);
+    expect(
+      Buffer.from(
+        new URL(url).searchParams.get("rpref") as string,
+        "base64",
+      ).toString("utf8"),
+    ).toBe(rpref);
+  });
+
+  it("encodes rpref as UTF-8, including characters outside the BMP", () => {
+    for (const rpref of ["abcdef", "é😀x", "𝄞𝄞"])
+      expect(
+        startUrl({ autoStartToken: "abc", device: "desktop", rpref }),
+      ).toBe(
+        `bankid:///?autostarttoken=abc&rpref=${encodeURIComponent(Buffer.from(rpref, "utf8").toString("base64"))}`,
+      );
+  });
+
+  it.each([
+    [
+      "on a phone",
+      "phone",
+      "a reference",
+      /only supported with device "desktop"/,
+    ],
+    ["shorter than 8 bytes once encoded", "desktop", "abc", /8 to 255 bytes/],
+    [
+      "longer than 255 bytes once encoded",
+      "desktop",
+      "x".repeat(200),
+      /8 to 255 bytes/,
+    ],
+    ["that is not a string", "desktop", 42, /must be a string/],
+  ] as const)("rejects an rpref %s", (_, device, rpref, message) => {
+    expect(() =>
+      startUrl({ autoStartToken: "abc", device, rpref: rpref as string }),
+    ).toThrow(message);
+  });
 
   it("rejects an empty token", () => {
     expect(() => startUrl({ autoStartToken: "", device: "phone" })).toThrow(

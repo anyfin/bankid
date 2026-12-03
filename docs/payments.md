@@ -2,7 +2,9 @@
 
 A payment order asks the user to approve one or more transactions in the BankID app. The app shows the recipient, the amount and any warning you send. The user approves with their security code, and the order completes with a signature, the same as a `sign` order.
 
-Payment orders need BankID app 7.46 or newer, or BankID for computer or card 7.17 or newer. Have a plan for users on older versions. See BankID's [API overview](https://developers.bankid.com/api-references/auth--sign/overview) and [warnings guide](https://developers.bankid.com/how-to-guides/warnings).
+BankID says payments are for banks and third-party payment initiators, such as payment service companies and card issuers: the company that initiates the payment calls BankID. A shop that accepts card payments does not.
+
+Card payments and non-payment authentications with `payment` or `other.payment` work with older BankID apps. Everything else needs BankID app 7.46 or newer, or BankID for computer or card 7.17 or newer: the other transaction types, `recurring`, `payment.bulk`, `phone.payment` and `phone.payment.bulk`. Have a plan for users on older versions. See BankID's [API overview](https://developers.bankid.com/api-references/auth--sign/overview), [payment updates](https://developers.bankid.com/news/payment-updates) and [warnings guide](https://developers.bankid.com/how-to-guides/warnings).
 
 In the samples, `bankid` is the client from [Create a client](../README.md#create-a-client), imported from `./bankid.js`.
 
@@ -35,7 +37,7 @@ Every type also takes `riskWarning`, `recurring` (not in bulk) and `thirdPartyIn
 
 - `money` is `{ amount, currency }`. `amount` is digits with at most one comma as the decimal separator, such as `"249,00"`. `currency` is an ISO 4217 alphabetic code such as `"SEK"`. The library checks only that it is three capital letters; whether the code exists in ISO 4217 is checked by BankID.
 - Names are plain text of at most 40 characters. The library sends them base64-encoded under the spec's `nameB64`, `legalNameB64` and `thirdPartyInitiatorB64`. Passing a `...B64` field yourself is refused.
-- `riskWarning` is one warning the app shows the user, such as `"newRecipient"` or `"largeAmount"`.
+- `riskWarning` is one warning the app shows the user, such as `"newRecipient"` or `"largeAmount"`. BankID does not keep a record of the warnings you send, so store them yourself if you need to.
 - `riskFlags` is a list of flags for BankID's risk assessment, never shown to the user, such as `["newCard"]`. It goes on the request on `payment`, `phone.payment` and `other.payment`, and on each payment in a bulk order. BankID documents the flags as not yet used.
 
 ## Checks before sending
@@ -59,8 +61,9 @@ These are all the checks, from BankID's spec and payment guides:
 - `riskWarning` one of the spec's warnings, `riskFlags` a list of the spec's flags, `recurring` a boolean, `thirdPartyInitiator` at most 40 characters.
 - Bulk orders: 1 to 40 payments, each a bankgiro, plusgiro or bank transfer with an account recipient, `money` and a `date`, without `recurring`, and with any `fromAccount` that has `name` or `accountNumber` but not both; 1 to 4 `sums`; no `userVisibleDataFormat`.
 - Text fields that are not strings.
+- The fields every order shares, as for `auth` and `sign`: `userVisibleDataFormat` and [formatted text](../README.md#formatted-text) on a single payment, `returnRisk`, `web` or `app` but not both, and `requirement`, including `stepUp`. Phone payments and `other.payment` take the personal number at the top level, so they refuse `requirement.personalNumber`.
 
-Everything else, such as `requirement`, `app`, `web`, `returnRisk`, `userVisibleDataFormat` on a single payment, whether bulk `sums` add up and whether a currency code exists, is left to BankID, which answers a bad value with `invalidParameters`. The fake in `bankid/testing` runs the same checks, and the other checks of the spec's request schemas on top.
+Whether bulk `sums` add up and whether a currency code exists are left to BankID, which answers a bad value with `invalidParameters`. The fake in `bankid/testing` runs the same checks, except for formatted text, which BankID's server does not check either.
 
 ## A bank transfer
 

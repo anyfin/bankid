@@ -47,7 +47,7 @@ The controls throw for an order that is unknown or no longer pending. `userCallC
 
 It follows BankID's spec and guides:
 
-- Every endpoint in the spec answers. Start requests are checked against the spec, and a bad one gets HTTP 400 `invalidParameters` with `details` such as `"Incorrect endUserIp"`. Payment requests get the same checks as the client makes before sending.
+- Every endpoint in the spec answers. Start requests are checked against the spec, and a bad one gets HTTP 400 `invalidParameters` with `details` such as `"Incorrect endUserIp"`. These are the checks the client makes before sending, so a request the client sends is one the fake accepts. Formatted text is the exception: like BankID's server, the fake does not check Simple Markdown.
 - `auth`, `sign`, `payment` and `payment.bulk` return an `orderRef`, `autoStartToken`, `qrStartToken` and `qrStartSecret`. Phone orders and `other.payment` return only an `orderRef`.
 - A new order starts pending with `outstandingTransaction`.
 - A new order with a personal number, while another order with that personal number is pending, gets `alreadyInProgress`, and the pending order fails with `cancelled`.
