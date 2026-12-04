@@ -10,6 +10,7 @@ import {
   describe as describeResult,
   qrCode,
   type BankIdOtherClient,
+  type BankIdPath,
   type BankIdPaymentClient,
   type BankIdPhonePaymentClient,
   type BankIdTransportRequest,
@@ -28,7 +29,6 @@ import {
   type UserVisibleTransaction,
 } from "../src/index.ts";
 import { encodePayment, type PaymentPath } from "../src/payment.ts";
-import type { OrderPath } from "../src/rules.ts";
 import { createFakeBankId } from "../src/testing/index.ts";
 
 type Schemas = components["schemas"];
@@ -44,6 +44,7 @@ const personalNumber = "190010101010";
 const endUserIp = "192.0.2.10";
 
 const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+const decode = (base64 = "") => Buffer.from(base64, "base64").toString("utf8");
 
 const recording = (response: object = order) => {
   const requests: BankIdTransportRequest[] = [];
@@ -1415,16 +1416,9 @@ describe("payment orders through the fake", () => {
         expect(result.completionData.user).toMatchObject(user);
         expect(result.completionData.device?.ipAddress).toBe(endUserIp);
         expect(result.completionData.risk).toBe("low");
-        expect(
-          Buffer.from(result.completionData.signature ?? "", "base64").toString(
-            "utf8",
-          ),
-        ).toContain(b64("Köp hos Kaffebaren"));
-        expect(
-          Buffer.from(result.completionData.signature ?? "", "base64").toString(
-            "utf8",
-          ),
-        ).toContain("<funcId>Signing</funcId>");
+        const signature = decode(result.completionData.signature);
+        expect(signature).toContain(b64("Köp hos Kaffebaren"));
+        expect(signature).toContain("<funcId>Signing</funcId>");
       }
     }
     expect(seen).toEqual(["outstandingTransaction", "userSign", "complete"]);
@@ -1435,8 +1429,12 @@ describe("payment orders through the fake", () => {
   type Start = (
     bankid: ReturnType<typeof createBankIdClient>,
   ) => Promise<{ orderRef: string }>;
-  // Keyed by path, so a path added to the spec must be listed here to compile.
-  const funcIds: Record<OrderPath, [funcId: string, start: Start]> = {
+  // The values are from BankID's signature profile. Keyed by the spec's paths,
+  // so a path added to the spec must be listed here to compile.
+  const funcIds: Record<
+    Exclude<BankIdPath, "/collect" | "/cancel">,
+    [funcId: string, start: Start]
+  > = {
     "/auth": ["Identification", bankid => bankid.auth({ endUserIp })],
     "/sign": [
       "Signing",
@@ -1495,11 +1493,9 @@ describe("payment orders through the fake", () => {
       await fake.complete(started.orderRef, user);
       const result = await bankid.collect(started.orderRef);
       if (result.status !== "complete") throw new Error(result.status);
-      expect(
-        Buffer.from(result.completionData.signature ?? "", "base64").toString(
-          "utf8",
-        ),
-      ).toContain(`<funcId>${funcId}</funcId>`);
+      expect(decode(result.completionData.signature)).toContain(
+        `<funcId>${funcId}</funcId>`,
+      );
     },
   );
 
