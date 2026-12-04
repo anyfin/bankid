@@ -753,6 +753,50 @@ describe.each([
       expect(decode(result.completionData.signature)).toContain(
         `<usrVisibleData charset="UTF-8" format="simpleMarkdownV1">${Buffer.from("# Log in").toString("base64")}</usrVisibleData>`,
       );
+
+      const plain = await client.auth({
+        endUserIp,
+        userVisibleData: "Log in",
+        userVisibleDataFormat: "plaintext",
+      });
+      await fake.complete(plain.orderRef, { personalNumber });
+      const plainResult = await client.collect(plain.orderRef);
+      if (plainResult.status !== "complete")
+        throw new Error(plainResult.status);
+      expect(decode(plainResult.completionData.signature)).toContain(
+        `<usrVisibleData charset="UTF-8">${Buffer.from("Log in").toString("base64")}</usrVisibleData>`,
+      );
+    });
+
+    it("gives a phone authentication the funcId Identification", async () => {
+      const { client, fake } = setup();
+      const order = await client.phone.auth({
+        callInitiator: "user",
+        personalNumber,
+      });
+      await fake.complete(order.orderRef, { personalNumber });
+      const result = await client.collect(order.orderRef);
+      if (result.status !== "complete") throw new Error(result.status);
+      expect(decode(result.completionData.signature)).toContain(
+        "<funcId>Identification</funcId>",
+      );
+    });
+
+    it("escapes a stored text field that is not base64", async () => {
+      const { client, fake, store } = setup();
+      const order = await client.sign({ endUserIp, userVisibleData: "Sign" });
+      const key = `order:${order.orderRef}`;
+      const stored = (await store.get(key)) as {
+        request: { [field: string]: string };
+      };
+      stored.request.userVisibleData = "</usrVisibleData><b>&";
+      await store.set(key, stored);
+      await fake.complete(order.orderRef, { personalNumber });
+      const result = await client.collect(order.orderRef);
+      if (result.status !== "complete") throw new Error(result.status);
+      expect(decode(result.completionData.signature)).toContain(
+        '<usrVisibleData charset="UTF-8">&lt;/usrVisibleData&gt;&lt;b&gt;&amp;</usrVisibleData>',
+      );
     });
 
     it("adds risk and stepUp only when the order asked for them, and applies overrides", async () => {

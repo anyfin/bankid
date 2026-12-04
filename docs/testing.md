@@ -83,12 +83,12 @@ The `signature` has the structure of BankID's [signature profile](https://develo
 </Signature>
 ```
 
-- `usrVisibleData` and `usrNonVisibleData` hold the order's `userVisibleData` and `userNonVisibleData`, base64-encoded as BankID received them. An order without one has no such element. `usrVisibleData` has `format="simpleMarkdownV1"` when the order set `userVisibleDataFormat`.
+- `usrVisibleData` and `usrNonVisibleData` hold the order's `userVisibleData` and `userNonVisibleData`, base64-encoded as BankID received them. An order without one has no such element. `usrVisibleData` has `format="simpleMarkdownV1"` when the order's `userVisibleDataFormat` is `"simpleMarkdownV1"`, and no `format` otherwise.
 - `funcId` is `Identification` for `auth` and `phone.auth`, and `Signing` for every other order.
 - `nonce` is different for every order.
 - The fake writes it on one line; the sample above is indented for reading.
 
-The fake signs nothing. `SignatureValue` and the digests are placeholders, and there is no certificate: `KeyInfo` holds `fakeMarker` as a `KeyName` instead, so verifying the signature fails. The fake also leaves out what a BankID app adds about itself (`clientInfo` apart from `funcId`) and, for a payment order, the `usrVisibleTransaction` or `usrVisibleBulkTransaction` element with the payment.
+The fake signs nothing. `SignatureValue` and the digests are placeholders, and there is no certificate: `KeyInfo` holds `fakeMarker` as a `KeyName` instead, so verifying the signature fails. The fake also leaves out the `visible` attribute of `usrVisibleData`, `displayName` in `srvInfo`, what a BankID app adds about itself (`clientInfo` apart from `funcId`) and, for a payment order, the `usrVisibleTransaction` or `usrVisibleBulkTransaction` element with the payment. Code that reads any of those needs a real signature to test against.
 
 ### Controlling time
 

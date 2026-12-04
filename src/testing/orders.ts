@@ -374,26 +374,42 @@ const stepUpFor = (
 };
 
 const canonicalXml = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
-const sha256 = "http://www.w3.org/2001/04/xmlenc#sha256";
 const notice = "Made by bankid/testing. This is not a BankID signature.";
+// Stands where a real signature has a digest or the signature value.
+const placeholder = base64(`${fakeMarker}: ${notice}`);
+const reference = (attributes: string) =>
+  `<Reference ${attributes}>` +
+  `<Transforms><Transform Algorithm="${canonicalXml}"></Transform></Transforms>` +
+  '<DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></DigestMethod>' +
+  `<DigestValue>${placeholder}</DigestValue>` +
+  "</Reference>";
+const signedInfo =
+  "<SignedInfo>" +
+  `<CanonicalizationMethod Algorithm="${canonicalXml}"></CanonicalizationMethod>` +
+  '<SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></SignatureMethod>' +
+  reference(
+    'Type="http://www.bankid.com/signature/v1.0.0/types" URI="#bidSignedData"',
+  ) +
+  reference('URI="#bidKeyInfo"') +
+  "</SignedInfo>";
+
+const xmlEntities: { [character: string]: string } = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+};
+// The start handlers only store base64, which has nothing to escape. This
+// keeps the XML well-formed if a store ever hands back something else.
+const escapeXml = (text: string): string =>
+  text.replace(/[&<>]/g, character => xmlEntities[character] as string);
 
 /**
  * A signature in the structure of BankID's signature profile
- * (https://developers.bankid.com/assets/signature-profile.pdf): a `Signature`
- * enveloping an `Object` that holds `bankIdSignedData`. It carries what the
- * order was started with and signs nothing: no certificate, no digest, and
- * none of the client's own data except `funcId`. `KeyName` holds the marker
- * as plain text.
+ * (https://developers.bankid.com/assets/signature-profile.pdf), holding the
+ * order's text. `KeyName` holds the marker where BankID has the certificates.
  */
 const signatureXml = (order: StoredOrder): string => {
   const { request } = order;
-  const unsigned = base64(`${fakeMarker}: ${notice}`);
-  const reference = (attributes: string) =>
-    `<Reference ${attributes}>` +
-    `<Transforms><Transform Algorithm="${canonicalXml}"></Transform></Transforms>` +
-    `<DigestMethod Algorithm="${sha256}"></DigestMethod>` +
-    `<DigestValue>${unsigned}</DigestValue>` +
-    "</Reference>";
   const format =
     request.userVisibleDataFormat === "simpleMarkdownV1"
       ? ' format="simpleMarkdownV1"'
@@ -402,28 +418,20 @@ const signatureXml = (order: StoredOrder): string => {
     order.path === "/auth" || order.path === "/phone/auth"
       ? "Identification"
       : "Signing";
-  // Every value is base64 or a constant, so none needs escaping in XML.
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     `<!-- ${notice} -->`,
     '<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">',
-    "<SignedInfo>",
-    `<CanonicalizationMethod Algorithm="${canonicalXml}"></CanonicalizationMethod>`,
-    '<SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></SignatureMethod>',
-    reference(
-      'Type="http://www.bankid.com/signature/v1.0.0/types" URI="#bidSignedData"',
-    ),
-    reference('URI="#bidKeyInfo"'),
-    "</SignedInfo>",
-    `<SignatureValue>${unsigned}</SignatureValue>`,
+    signedInfo,
+    `<SignatureValue>${placeholder}</SignatureValue>`,
     `<KeyInfo Id="bidKeyInfo"><KeyName>${fakeMarker}</KeyName></KeyInfo>`,
     "<Object>",
     '<bankIdSignedData xmlns="http://www.bankid.com/signature/v1.0.0/types" Id="bidSignedData">',
     typeof request.userVisibleData === "string"
-      ? `<usrVisibleData charset="UTF-8"${format}>${request.userVisibleData}</usrVisibleData>`
+      ? `<usrVisibleData charset="UTF-8"${format}>${escapeXml(request.userVisibleData)}</usrVisibleData>`
       : "",
     typeof request.userNonVisibleData === "string"
-      ? `<usrNonVisibleData>${request.userNonVisibleData}</usrNonVisibleData>`
+      ? `<usrNonVisibleData>${escapeXml(request.userNonVisibleData)}</usrNonVisibleData>`
       : "",
     "<srvInfo>",
     `<name>${base64("cn=bankid/testing fake")}</name>`,

@@ -1419,6 +1419,11 @@ describe("payment orders through the fake", () => {
             "utf8",
           ),
         ).toContain(b64("Köp hos Kaffebaren"));
+        expect(
+          Buffer.from(result.completionData.signature ?? "", "base64").toString(
+            "utf8",
+          ),
+        ).toContain("<funcId>Signing</funcId>");
       }
     }
     expect(seen).toEqual(["outstandingTransaction", "userSign", "complete"]);
