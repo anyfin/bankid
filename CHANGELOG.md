@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The fake in `bankid/testing` returns a `signature` in the structure of BankID's signature profile: `Signature > Object > bankIdSignedData`, with the order's text in `usrVisibleData` and `usrNonVisibleData`, a `srvInfo` with a nonce, and `clientInfo > funcId`. Code that reads the signed data out of a real signature can now be tested against the fake. It replaces the fake's own `<FakeSignature>` format, so a test that read `<userVisibleData>`, `<orderRef>` or `<personalNumber>` out of the fake's signature must change. The signature still decodes to text containing `fakeMarker`, now as the `KeyName` in `KeyInfo`. See [the signature](docs/testing.md#the-signature).
+
 ## 4.1.0
 
 ### Added

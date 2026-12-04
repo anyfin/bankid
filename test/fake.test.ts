@@ -448,9 +448,11 @@ describe.each([
       });
       expect(result.completionData.stepUp).toEqual({ mrtd: true });
       expect(result.completionData.user?.personalNumber).toBe(personalNumber);
-      expect(decode(result.completionData.signature)).toContain(
-        "<userVisibleData>QXZ0YWw=</userVisibleData>",
+      const signature = decode(result.completionData.signature);
+      expect(signature).toContain(
+        '<usrVisibleData charset="UTF-8">QXZ0YWw=</usrVisibleData>',
       );
+      expect(signature).toContain("<funcId>Signing</funcId>");
     });
 
     it("answer alreadyInProgress for the same personal number and cancel the open order", async () => {
@@ -678,17 +680,123 @@ describe.each([
         CollectResponse,
         { status: "complete" }
       >;
-      const signature = decode(completionData.signature);
-      expect(signature).toMatch(/^<\?xml /);
-      expect(signature).toContain(fakeMarker);
-      expect(signature).toContain(`<orderRef>${order.orderRef}</orderRef>`);
-      expect(signature).toContain(
-        `<userVisibleData>${Buffer.from("Sign this").toString("base64")}</userVisibleData>`,
-      );
-      expect(signature).toContain(
-        `<userNonVisibleData>${Buffer.from("hidden").toString("base64")}</userNonVisibleData>`,
-      );
+      expect(decode(completionData.signature)).toContain(fakeMarker);
       expect(decode(completionData.ocspResponse)).toContain(fakeMarker);
+    });
+
+    it("returns a signature in the structure of BankID's signature profile", async () => {
+      const { client, fake } = setup();
+      const order = await client.sign({
+        endUserIp,
+        userVisibleData: "Sign this",
+        userNonVisibleData: "hidden",
+      });
+      await fake.complete(order.orderRef, { personalNumber });
+      const result = await client.collect(order.orderRef);
+      if (result.status !== "complete") throw new Error(result.status);
+      const b64 = (text: string) => Buffer.from(text).toString("base64");
+      const unsigned = b64(
+        `${fakeMarker}: Made by bankid/testing. This is not a BankID signature.`,
+      );
+      const canonicalXml = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
+      const digest =
+        `<Transforms><Transform Algorithm="${canonicalXml}"></Transform></Transforms>` +
+        '<DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></DigestMethod>' +
+        `<DigestValue>${unsigned}</DigestValue>`;
+      expect(decode(result.completionData.signature)).toBe(
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+          "<!-- Made by bankid/testing. This is not a BankID signature. -->" +
+          '<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">' +
+          "<SignedInfo>" +
+          `<CanonicalizationMethod Algorithm="${canonicalXml}"></CanonicalizationMethod>` +
+          '<SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></SignatureMethod>' +
+          `<Reference Type="http://www.bankid.com/signature/v1.0.0/types" URI="#bidSignedData">${digest}</Reference>` +
+          `<Reference URI="#bidKeyInfo">${digest}</Reference>` +
+          "</SignedInfo>" +
+          `<SignatureValue>${unsigned}</SignatureValue>` +
+          `<KeyInfo Id="bidKeyInfo"><KeyName>${fakeMarker}</KeyName></KeyInfo>` +
+          "<Object>" +
+          '<bankIdSignedData xmlns="http://www.bankid.com/signature/v1.0.0/types" Id="bidSignedData">' +
+          `<usrVisibleData charset="UTF-8">${b64("Sign this")}</usrVisibleData>` +
+          `<usrNonVisibleData>${b64("hidden")}</usrNonVisibleData>` +
+          "<srvInfo>" +
+          `<name>${b64("cn=bankid/testing fake")}</name>` +
+          `<nonce>${b64(`${fakeMarker}:${order.orderRef}`)}</nonce>` +
+          "</srvInfo>" +
+          "<clientInfo><funcId>Signing</funcId></clientInfo>" +
+          "</bankIdSignedData>" +
+          "</Object>" +
+          "</Signature>",
+      );
+    });
+
+    it("leaves the text out of the signature of an order without one, and marks formatted text", async () => {
+      const { client, fake } = setup();
+      const login = await client.auth({ endUserIp });
+      await fake.complete(login.orderRef, { personalNumber });
+      const loggedIn = await client.collect(login.orderRef);
+      if (loggedIn.status !== "complete") throw new Error(loggedIn.status);
+      const identification = decode(loggedIn.completionData.signature);
+      expect(identification).toContain(
+        '<bankIdSignedData xmlns="http://www.bankid.com/signature/v1.0.0/types" Id="bidSignedData"><srvInfo>',
+      );
+      expect(identification).toContain("<funcId>Identification</funcId>");
+
+      const formatted = await client.auth({
+        endUserIp,
+        userVisibleData: "# Log in",
+        userVisibleDataFormat: "simpleMarkdownV1",
+      });
+      await fake.complete(formatted.orderRef, { personalNumber });
+      const result = await client.collect(formatted.orderRef);
+      if (result.status !== "complete") throw new Error(result.status);
+      expect(decode(result.completionData.signature)).toContain(
+        `<usrVisibleData charset="UTF-8" format="simpleMarkdownV1">${Buffer.from("# Log in").toString("base64")}</usrVisibleData>`,
+      );
+
+      const plain = await client.auth({
+        endUserIp,
+        userVisibleData: "Log in",
+        userVisibleDataFormat: "plaintext",
+      });
+      await fake.complete(plain.orderRef, { personalNumber });
+      const plainResult = await client.collect(plain.orderRef);
+      if (plainResult.status !== "complete")
+        throw new Error(plainResult.status);
+      expect(decode(plainResult.completionData.signature)).toContain(
+        `<usrVisibleData charset="UTF-8">${Buffer.from("Log in").toString("base64")}</usrVisibleData>`,
+      );
+    });
+
+    it("gives a phone authentication the funcId Identification", async () => {
+      const { client, fake } = setup();
+      const order = await client.phone.auth({
+        callInitiator: "user",
+        personalNumber,
+      });
+      await fake.complete(order.orderRef, { personalNumber });
+      const result = await client.collect(order.orderRef);
+      if (result.status !== "complete") throw new Error(result.status);
+      expect(decode(result.completionData.signature)).toContain(
+        "<funcId>Identification</funcId>",
+      );
+    });
+
+    it("escapes a stored text field that is not base64", async () => {
+      const { client, fake, store } = setup();
+      const order = await client.sign({ endUserIp, userVisibleData: "Sign" });
+      const key = `order:${order.orderRef}`;
+      const stored = (await store.get(key)) as {
+        request: { [field: string]: string };
+      };
+      stored.request.userVisibleData = "</usrVisibleData><b>&";
+      await store.set(key, stored);
+      await fake.complete(order.orderRef, { personalNumber });
+      const result = await client.collect(order.orderRef);
+      if (result.status !== "complete") throw new Error(result.status);
+      expect(decode(result.completionData.signature)).toContain(
+        '<usrVisibleData charset="UTF-8">&lt;/usrVisibleData&gt;&lt;b&gt;&amp;</usrVisibleData>',
+      );
     });
 
     it("adds risk and stepUp only when the order asked for them, and applies overrides", async () => {
