@@ -28,6 +28,7 @@ import {
   type UserVisibleTransaction,
 } from "../src/index.ts";
 import { encodePayment, type PaymentPath } from "../src/payment.ts";
+import type { OrderPath } from "../src/rules.ts";
 import { createFakeBankId } from "../src/testing/index.ts";
 
 type Schemas = components["schemas"];
@@ -1428,6 +1429,79 @@ describe("payment orders through the fake", () => {
     }
     expect(seen).toEqual(["outstandingTransaction", "userSign", "complete"]);
   });
+
+  const byPhone = { callInitiator: "RP", personalNumber } as const;
+  const { endUserIp: _, ...bulkByPhone } = bulk;
+  type Start = (
+    bankid: ReturnType<typeof createBankIdClient>,
+  ) => Promise<{ orderRef: string }>;
+  // Keyed by path, so a path added to the spec must be listed here to compile.
+  const funcIds: Record<OrderPath, [funcId: string, start: Start]> = {
+    "/auth": ["Identification", bankid => bankid.auth({ endUserIp })],
+    "/sign": [
+      "Signing",
+      bankid => bankid.sign({ endUserIp, userVisibleData: "Avtal" }),
+    ],
+    "/phone/auth": ["Identification", bankid => bankid.phone.auth(byPhone)],
+    "/phone/sign": [
+      "Signing",
+      bankid => bankid.phone.sign({ ...byPhone, userVisibleData: "Avtal" }),
+    ],
+    "/payment": [
+      "Signing",
+      bankid =>
+        bankid.payment({
+          endUserIp,
+          userVisibleTransaction: transactions.card,
+        }),
+    ],
+    "/payment/bulk": ["Signing", bankid => bankid.payment.bulk(bulk)],
+    "/phone/payment": [
+      "Signing",
+      bankid =>
+        bankid.phone.payment({
+          ...byPhone,
+          userVisibleTransaction: transactions.samebank,
+        }),
+    ],
+    "/phone/payment/bulk": [
+      "Signing",
+      bankid => bankid.phone.payment.bulk({ ...bulkByPhone, ...byPhone }),
+    ],
+    "/other/payment": [
+      "Signing",
+      bankid =>
+        bankid.other.payment({
+          personalNumber,
+          userVisibleTransaction: transactions.card as CardTransaction,
+        }),
+    ],
+  };
+
+  it.each(Object.entries(funcIds))(
+    "signs a %s order with its funcId",
+    async (path, [funcId, start]) => {
+      const fake = createFakeBankId();
+      const sent: string[] = [];
+      const bankid = createBankIdClient({
+        environment: "test",
+        transport: request => {
+          sent.push(request.path);
+          return fake.transport(request);
+        },
+      });
+      const started = await start(bankid);
+      expect(sent).toEqual([path]);
+      await fake.complete(started.orderRef, user);
+      const result = await bankid.collect(started.orderRef);
+      if (result.status !== "complete") throw new Error(result.status);
+      expect(
+        Buffer.from(result.completionData.signature ?? "", "base64").toString(
+          "utf8",
+        ),
+      ).toContain(`<funcId>${funcId}</funcId>`);
+    },
+  );
 
   it("runs a bulk payment to completion", async () => {
     const { fake, bankid } = setup();
