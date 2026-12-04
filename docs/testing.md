@@ -63,6 +63,33 @@ Where BankID's documentation is silent, the fake makes a choice:
 
 Completion data has the spec's shape: `user`, `device` (with `ipAddress` from the order's `endUserIp`, except on phone orders), `bankIdIssueDate`, `stepUp` when the order required one, `risk: "low"` when the order asked for it, and a `signature` and `ocspResponse`.
 
+### The signature
+
+The `signature` has the structure of BankID's [signature profile](https://developers.bankid.com/assets/signature-profile.pdf), so code that reads the signed data out of a real signature reads it out of the fake's too:
+
+```xml
+<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">
+  <SignedInfo>…</SignedInfo>
+  <SignatureValue>…</SignatureValue>
+  <KeyInfo Id="bidKeyInfo"><KeyName>urn:bankid:testing:fake</KeyName></KeyInfo>
+  <Object>
+    <bankIdSignedData xmlns="http://www.bankid.com/signature/v1.0.0/types" Id="bidSignedData">
+      <usrVisibleData charset="UTF-8">…</usrVisibleData>
+      <usrNonVisibleData>…</usrNonVisibleData>
+      <srvInfo><name>…</name><nonce>…</nonce></srvInfo>
+      <clientInfo><funcId>Signing</funcId></clientInfo>
+    </bankIdSignedData>
+  </Object>
+</Signature>
+```
+
+- `usrVisibleData` and `usrNonVisibleData` hold the order's `userVisibleData` and `userNonVisibleData`, base64-encoded as BankID received them. An order without one has no such element. `usrVisibleData` has `format="simpleMarkdownV1"` when the order set `userVisibleDataFormat`.
+- `funcId` is `Identification` for `auth` and `phone.auth`, and `Signing` for every other order.
+- `nonce` is different for every order.
+- The fake writes it on one line; the sample above is indented for reading.
+
+The fake signs nothing. `SignatureValue` and the digests are placeholders, and there is no certificate: `KeyInfo` holds `fakeMarker` as a `KeyName` instead, so verifying the signature fails. The fake also leaves out what a BankID app adds about itself (`clientInfo` apart from `funcId`) and, for a payment order, the `usrVisibleTransaction` or `usrVisibleBulkTransaction` element with the payment.
+
 ### Controlling time
 
 Pass `now` to test expiry and QR codes without waiting:

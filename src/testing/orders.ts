@@ -373,28 +373,76 @@ const stepUpFor = (
     : undefined;
 };
 
+const canonicalXml = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
+const sha256 = "http://www.w3.org/2001/04/xmlenc#sha256";
+const notice = "Made by bankid/testing. This is not a BankID signature.";
+
+/**
+ * A signature in the structure of BankID's signature profile
+ * (https://developers.bankid.com/assets/signature-profile.pdf): a `Signature`
+ * enveloping an `Object` that holds `bankIdSignedData`. It carries what the
+ * order was started with and signs nothing: no certificate, no digest, and
+ * none of the client's own data except `funcId`. `KeyName` holds the marker
+ * as plain text.
+ */
+const signatureXml = (order: StoredOrder): string => {
+  const { request } = order;
+  const unsigned = base64(`${fakeMarker}: ${notice}`);
+  const reference = (attributes: string) =>
+    `<Reference ${attributes}>` +
+    `<Transforms><Transform Algorithm="${canonicalXml}"></Transform></Transforms>` +
+    `<DigestMethod Algorithm="${sha256}"></DigestMethod>` +
+    `<DigestValue>${unsigned}</DigestValue>` +
+    "</Reference>";
+  const format =
+    request.userVisibleDataFormat === "simpleMarkdownV1"
+      ? ' format="simpleMarkdownV1"'
+      : "";
+  const funcId =
+    order.path === "/auth" || order.path === "/phone/auth"
+      ? "Identification"
+      : "Signing";
+  // Every value is base64 or a constant, so none needs escaping in XML.
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    `<!-- ${notice} -->`,
+    '<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">',
+    "<SignedInfo>",
+    `<CanonicalizationMethod Algorithm="${canonicalXml}"></CanonicalizationMethod>`,
+    '<SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></SignatureMethod>',
+    reference(
+      'Type="http://www.bankid.com/signature/v1.0.0/types" URI="#bidSignedData"',
+    ),
+    reference('URI="#bidKeyInfo"'),
+    "</SignedInfo>",
+    `<SignatureValue>${unsigned}</SignatureValue>`,
+    `<KeyInfo Id="bidKeyInfo"><KeyName>${fakeMarker}</KeyName></KeyInfo>`,
+    "<Object>",
+    '<bankIdSignedData xmlns="http://www.bankid.com/signature/v1.0.0/types" Id="bidSignedData">',
+    typeof request.userVisibleData === "string"
+      ? `<usrVisibleData charset="UTF-8"${format}>${request.userVisibleData}</usrVisibleData>`
+      : "",
+    typeof request.userNonVisibleData === "string"
+      ? `<usrNonVisibleData>${request.userNonVisibleData}</usrNonVisibleData>`
+      : "",
+    "<srvInfo>",
+    `<name>${base64("cn=bankid/testing fake")}</name>`,
+    `<nonce>${base64(`${fakeMarker}:${order.orderRef}`)}</nonce>`,
+    "</srvInfo>",
+    `<clientInfo><funcId>${funcId}</funcId></clientInfo>`,
+    "</bankIdSignedData>",
+    "</Object>",
+    "</Signature>",
+  ].join("");
+};
+
 /** Completion data in the spec's shape, marked as fake. */
 const completionData = (
   order: StoredOrder,
   user: FakeUserJson,
 ): { [key: string]: JsonValue } => {
   const { request } = order;
-  const field = (name: string) =>
-    typeof request[name] === "string"
-      ? `<${name}>${request[name]}</${name}>`
-      : "";
-  // The user's fields are 12 digits and the request fields are base64, so none
-  // needs escaping in XML.
-  const signature = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    `<FakeSignature xmlns="${fakeMarker}">`,
-    "<Notice>Made by bankid/testing. This is not a BankID signature.</Notice>",
-    `<orderRef>${order.orderRef}</orderRef>`,
-    `<personalNumber>${user.personalNumber}</personalNumber>`,
-    field("userVisibleData"),
-    field("userNonVisibleData"),
-    "</FakeSignature>",
-  ].join("");
+  const signature = signatureXml(order);
   const stepUp = stepUpFor(request);
   const uhi = createHash("sha1").update(fakeMarker).digest("base64");
   return {

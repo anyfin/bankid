@@ -333,12 +333,13 @@ const phoneOnlyHintCodes = new Set(["userCallConfirm", "userDeclinedCall"]);
  * other than `"No such order"`; orders that have been picked up never
  * expiring by themselves; and a new phone order starting at
  * `outstandingTransaction` and only reaching `userCallConfirm` when scripted,
- * since the docs do not say when BankID sends it; and the signature of a
- * payment order holding only the text fields, since the docs do not say how
- * BankID puts the transaction into it.
+ * since the docs do not say when BankID sends it.
  *
  * Completion data is marked: `signature` and `ocspResponse` decode to text
- * containing {@link fakeMarker}, so a production system can refuse it.
+ * containing {@link fakeMarker}, so a production system can refuse it. The
+ * signature has the structure of BankID's signature profile, with the order's
+ * text fields and no certificate. It leaves out the client's own data and,
+ * for a payment order, the transaction.
  */
 export const createFakeBankId = (
   options: FakeBankIdOptions = {},
