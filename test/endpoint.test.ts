@@ -1,0 +1,681 @@
+import { Buffer } from "node:buffer";
+import { once } from "node:events";
+import {
+  createServer as createHttpServer,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type Server as HttpServer,
+  type ServerResponse,
+} from "node:http";
+import {
+  createServer as createHttpsServer,
+  type Server as HttpsServer,
+} from "node:https";
+import type { AddressInfo } from "node:net";
+import type { TLSSocket } from "node:tls";
+import { inspect } from "node:util";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+} from "vitest";
+import {
+  BankIdApiError,
+  BankIdTransportError,
+  createBankIdClient,
+  type BankIdClient,
+  type BankIdClientOptions,
+  type BankIdEndpointOptions,
+  type BankIdTransport,
+  type BulkPayment,
+  type Money,
+} from "../src/index.ts";
+import { createTransportForUrl } from "../src/node-transport.ts";
+import {
+  createFakeBankId,
+  createMockBankId,
+  fakeMarker,
+  mockMarker,
+  testCredentials,
+  type FakeBankId,
+  type MockBankId,
+  type MockBankIdOptions,
+} from "../src/testing/index.ts";
+import { createTlsFixtures, type TlsFixtures } from "./tls-fixtures.ts";
+
+interface Received {
+  method: string;
+  url: string;
+  headers: IncomingHttpHeaders;
+  body: string;
+}
+
+type Respond = (
+  req: IncomingMessage,
+  res: ServerResponse,
+  body: string,
+) => void | Promise<void>;
+
+let server: HttpServer;
+let origin: string;
+let received: Received[] = [];
+let respond: Respond | undefined;
+let mock: MockBankId;
+
+const prefix = "/bankid";
+const apiRoot = `${prefix}/rp/v6.0/`;
+
+/** Answers as BankID would, from a mock behind `/bankid/rp/v6.0/`. */
+const answerFromMock: Respond = async (req, res, body) => {
+  const url = req.url ?? "";
+  if (!url.startsWith(apiRoot)) {
+    res.writeHead(404).end();
+    return;
+  }
+  const response = await mock.transport({
+    method: "POST",
+    path: `/${url.slice(apiRoot.length)}` as never,
+    body: JSON.parse(body) as Record<string, unknown>,
+    signal: new AbortController().signal,
+  });
+  res.writeHead(response.status, { "Content-Type": "application/json" });
+  res.end(
+    typeof response.body === "string"
+      ? response.body
+      : JSON.stringify(response.body),
+  );
+};
+
+beforeAll(async () => {
+  server = createHttpServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
+      received.push({
+        method: req.method ?? "",
+        url: req.url ?? "",
+        headers: req.headers,
+        body,
+      });
+      void (respond ?? answerFromMock)(req, res, body);
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterAll(async () => {
+  server.closeAllConnections();
+  server.close();
+  await once(server, "close");
+});
+
+afterEach(() => {
+  received = [];
+  respond = undefined;
+  mock = createMockBankId();
+});
+mock = createMockBankId();
+
+const client = (options: Partial<BankIdEndpointOptions> = {}): BankIdClient =>
+  createBankIdClient({ baseUrl: `${origin}${prefix}`, ...options });
+
+const money: Money = { amount: "100,00", currency: "SEK" };
+const transfer: BulkPayment = {
+  transactionType: "bankgiro",
+  recipient: { name: "Example Utility", accountNumber: "5050-1055" },
+  money,
+  date: "2030-12-01",
+  fromAccount: { accountNumber: "12312313" },
+};
+const bulk = { payments: [transfer], sums: [money] };
+
+describe("createBankIdClient with baseUrl", () => {
+  it("calls every endpoint below the base URL over HTTP", async () => {
+    const bankid = client();
+    const auth = await bankid.auth({ endUserIp: "192.0.2.1" });
+    await mock.complete(auth.orderRef, { personalNumber: "190010101010" });
+    const collected = await bankid.collect(auth.orderRef);
+    expect(collected).toMatchObject({
+      orderRef: auth.orderRef,
+      status: "complete",
+      completionData: { user: { personalNumber: "190010101010" } },
+    });
+
+    // Each order is cancelled before the next, which may have the same
+    // personal number.
+    const personalNumber = "190010101010";
+    const starts: [string, () => Promise<{ orderRef: string }>][] = [
+      [
+        "sign",
+        () => bankid.sign({ endUserIp: "192.0.2.1", userVisibleData: "x" }),
+      ],
+      [
+        "payment",
+        () =>
+          bankid.payment({
+            endUserIp: "192.0.2.1",
+            userVisibleTransaction: {
+              transactionType: "card",
+              recipient: { name: "Example Shop" },
+              money,
+            },
+          }),
+      ],
+      [
+        "payment/bulk",
+        () =>
+          bankid.payment.bulk({
+            endUserIp: "192.0.2.1",
+            userVisibleTransactionBulk: bulk,
+          }),
+      ],
+      [
+        "phone/auth",
+        () => bankid.phone.auth({ callInitiator: "RP", personalNumber }),
+      ],
+      [
+        "phone/sign",
+        () =>
+          bankid.phone.sign({
+            callInitiator: "user",
+            personalNumber,
+            userVisibleData: "x",
+          }),
+      ],
+      [
+        "phone/payment",
+        () =>
+          bankid.phone.payment({
+            callInitiator: "user",
+            personalNumber,
+            userVisibleTransaction: {
+              transactionType: "direct",
+              recipient: { phoneNumber: "+46 70 123 45 67" },
+              money,
+            },
+          }),
+      ],
+      [
+        "phone/payment/bulk",
+        () =>
+          bankid.phone.payment.bulk({
+            callInitiator: "RP",
+            personalNumber,
+            userVisibleTransactionBulk: bulk,
+          }),
+      ],
+      [
+        "other/payment",
+        () =>
+          bankid.other.payment({
+            personalNumber,
+            userVisibleTransaction: {
+              transactionType: "npa",
+              recipient: { name: "Example Bank" },
+            },
+          }),
+      ],
+    ];
+    for (const [, start] of starts) {
+      const { orderRef } = await start();
+      expect(orderRef).toEqual(expect.any(String));
+      await bankid.cancel(orderRef);
+    }
+
+    const watched = bankid.watch(
+      (await bankid.auth({ endUserIp: "192.0.2.1" })).orderRef,
+      { intervalMs: 1 },
+    );
+    const first = await watched.next();
+    expect(first.value).toMatchObject({ status: "pending" });
+    await watched.return();
+
+    expect(received.map(({ method, url }) => `${method} ${url}`)).toEqual([
+      `POST ${apiRoot}auth`,
+      `POST ${apiRoot}collect`,
+      ...starts.flatMap(([path]) => [
+        `POST ${apiRoot}${path}`,
+        `POST ${apiRoot}cancel`,
+      ]),
+      `POST ${apiRoot}auth`,
+      `POST ${apiRoot}collect`,
+    ]);
+  });
+
+  it("sends JSON with the text fields encoded, as to BankID", async () => {
+    await client().sign({ endUserIp: "192.0.2.1", userVisibleData: "Åsa" });
+    const [request] = received;
+    expect(request?.headers["content-type"]).toBe("application/json");
+    expect(request?.headers["content-length"]).toBe(
+      String(Buffer.byteLength(request?.body ?? "")),
+    );
+    expect(JSON.parse(request?.body ?? "")).toEqual({
+      endUserIp: "192.0.2.1",
+      userVisibleData: "w4VzYQ==",
+    });
+  });
+
+  it("sends no credentials", async () => {
+    await client().auth({ endUserIp: "192.0.2.1" });
+    const headers = received[0]?.headers ?? {};
+    expect(headers).not.toHaveProperty("authorization");
+    expect(headers).not.toHaveProperty("cookie");
+    expect(headers).not.toHaveProperty("proxy-authorization");
+  });
+
+  it("adds the API path and version once, whatever the base URL's path", async () => {
+    const port = new URL(origin).port;
+    const cases: [string | URL, string][] = [
+      [origin, "/rp/v6.0/auth"],
+      [`${origin}/`, "/rp/v6.0/auth"],
+      [`${origin}/bankid`, "/bankid/rp/v6.0/auth"],
+      [`${origin}/bankid/`, "/bankid/rp/v6.0/auth"],
+      [`${origin}/bankid//`, "/bankid/rp/v6.0/auth"],
+      [`${origin}/a/b/../bankid`, "/a/bankid/rp/v6.0/auth"],
+      [`${origin}/rp`, "/rp/rp/v6.0/auth"],
+      [`${origin}/v6.0`, "/v6.0/rp/v6.0/auth"],
+      [`${origin}/rp/vault`, "/rp/vault/rp/v6.0/auth"],
+      [new URL(`${origin}/bankid`), "/bankid/rp/v6.0/auth"],
+      [`HTTP://LOCALHOST:${port}/BankID`, "/BankID/rp/v6.0/auth"],
+    ];
+    respond = (_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          orderRef: "ref",
+          autoStartToken: "a",
+          qrStartToken: "q",
+          qrStartSecret: "s",
+        }),
+      );
+    };
+    for (const [baseUrl] of cases)
+      await createBankIdClient({ baseUrl }).auth({ endUserIp: "192.0.2.1" });
+    expect(received.map(({ url }) => url)).toEqual(cases.map(([, url]) => url));
+  });
+
+  it.each([
+    ["not a string", 42, "must be an http: or https: URL"],
+    ["empty", "", "must be an http: or https: URL"],
+    ["relative", "/bankid", "must be an http: or https: URL"],
+    ["another scheme", "ftp://example.com/", "must be an http: or https: URL"],
+    ["a file URL", "file:///etc/hosts", "must be an http: or https: URL"],
+    ["without slashes", "https:example.com", 'must start with "http://"'],
+    ["user info", "https://user:secret@example.com/", "user name or password"],
+    ["a user name", "https://user@example.com/", "user name or password"],
+    ["an empty user info", "https://@example.com/", "user name or password"],
+    ["an empty password", "https://:@example.com/", "user name or password"],
+    ["a query", "https://example.com/?key=secret", "must not have a query"],
+    ["an empty query", "https://example.com/?", "must not have a query"],
+    ["a fragment", "https://example.com/#secret", "must not have a fragment"],
+    ["an empty fragment", "https://example.com/#", "must not have a fragment"],
+    [
+      "an empty query in a URL object",
+      new URL("https://example.com/bankid?"),
+      "must not have a query",
+    ],
+    [
+      "an empty fragment in a URL object",
+      new URL("https://example.com/bankid#"),
+      "must not have a fragment",
+    ],
+    ["a space", " https://example.com/", "spaces, control characters"],
+    ["a tab", "https://exa\tmple.com/", "spaces, control characters"],
+    ["a backslash", "https://example.com\\@evil/", "backslashes"],
+    ["the API version", "https://example.com/rp/v6.0", '"/rp/v6.0"'],
+    [
+      "the API version and a slash",
+      "https://example.com/rp/v6.0/",
+      '"/rp/v6.0"',
+    ],
+    ["another API version", "https://example.com/x/RP/V5.1", '"/rp/v6.0"'],
+    ["a major API version", "https://example.com/rp/v7//", '"/rp/v6.0"'],
+  ])("refuses a base URL with %s", (_name, baseUrl, problem) => {
+    const create = () =>
+      createBankIdClient({ baseUrl: baseUrl as string | URL });
+    expect(create).toThrow(TypeError);
+    expect(create).toThrow(problem);
+    let message = "";
+    try {
+      create();
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(/^createBankIdClient: baseUrl /);
+    expect(message).not.toContain("secret");
+    expect(message).not.toContain("example.com");
+  });
+
+  it.each([
+    ["environment", { environment: "test" }],
+    ["credentials", { credentials: testCredentials }],
+    ["ca", { ca: "-----BEGIN CERTIFICATE-----" }],
+    [
+      "transport",
+      { transport: (async () => ({}) as never) as BankIdTransport },
+    ],
+  ])("refuses baseUrl together with %s", (name, extra) => {
+    expect(() =>
+      createBankIdClient({ baseUrl: origin, ...extra } as never),
+    ).toThrow(
+      new TypeError(
+        `createBankIdClient: baseUrl cannot be combined with ${name}`,
+      ),
+    );
+  });
+
+  it("names every option it cannot combine with baseUrl", () => {
+    expect(() =>
+      createBankIdClient({
+        baseUrl: origin,
+        environment: "test",
+        credentials: testCredentials,
+        ca: "",
+        transport: async () => ({ status: 200, body: "" }),
+      } as never),
+    ).toThrow(
+      "baseUrl cannot be combined with environment, credentials, ca, transport",
+    );
+  });
+
+  it("takes a missing baseUrl as the other options", () => {
+    const transport: BankIdTransport = async () => ({
+      status: 200,
+      body: "{}",
+    });
+    expect(() =>
+      createBankIdClient({
+        baseUrl: undefined,
+        environment: "test",
+        transport,
+      } as never),
+    ).not.toThrow();
+    expect(() => createBankIdClient({ baseUrl: undefined } as never)).toThrow(
+      'environment must be "production" or "test"',
+    );
+  });
+
+  it("refuses a timeoutMs out of range", () => {
+    for (const timeoutMs of [0, 1.5, 2_147_483_648, Number.NaN])
+      expect(() => client({ timeoutMs })).toThrow(
+        "createBankIdClient: timeoutMs must be a whole number from 1 to 2147483647",
+      );
+  });
+
+  it("turns error statuses into BankIdApiError", async () => {
+    respond = (_req, res) => {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          errorCode: "invalidParameters",
+          details: "No such order",
+        }),
+      );
+    };
+    const error = await client()
+      .collect("ref")
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BankIdApiError);
+    expect(error).toMatchObject({
+      errorCode: "invalidParameters",
+      details: "No such order",
+      status: 400,
+      path: "/collect",
+    });
+
+    respond = (_req, res) => {
+      res.writeHead(503).end();
+    };
+    const maintenance = await client()
+      .collect("ref")
+      .catch((e: unknown) => e);
+    expect(maintenance).toMatchObject({
+      errorCode: "maintenance",
+      status: 503,
+      retryable: true,
+    });
+  });
+
+  it("does not follow a redirect", async () => {
+    respond = (_req, res) => {
+      res.writeHead(307, { Location: `${origin}/elsewhere/rp/v6.0/auth` });
+      res.end();
+    };
+    const error = await client()
+      .auth({ endUserIp: "192.0.2.1" })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BankIdApiError);
+    expect(error).toMatchObject({ errorCode: "unknown", status: 307 });
+    expect(received).toHaveLength(1);
+  });
+
+  it("refuses a success response that is not BankID's JSON", async () => {
+    respond = (_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end("<html></html>");
+    };
+    const error = await client()
+      .auth({ endUserIp: "192.0.2.1" })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BankIdTransportError);
+    expect(error).toMatchObject({ reason: "invalidResponse", status: 200 });
+  });
+
+  it("times out when the server does not answer", async () => {
+    respond = () => {};
+    const started = Date.now();
+    const error = await client({ timeoutMs: 100 })
+      .collect("ref")
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BankIdTransportError);
+    expect(error).toMatchObject({ reason: "timeout", path: "/collect" });
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it("aborts an in-flight request when the signal fires", async () => {
+    respond = () => {};
+    const controller = new AbortController();
+    const pending = client().collect("ref", { signal: controller.signal });
+    while (received.length === 0) await new Promise(r => setTimeout(r, 5));
+    controller.abort();
+    const error = await pending.catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BankIdTransportError);
+    expect(error).toMatchObject({ reason: "aborted" });
+  });
+
+  it("reports a refused connection as a network error with Node's code", async () => {
+    const closed = createHttpServer();
+    closed.listen(0, "127.0.0.1");
+    await once(closed, "listening");
+    const { port } = closed.address() as AddressInfo;
+    closed.close();
+    await once(closed, "close");
+    const error = await createBankIdClient({
+      baseUrl: `http://127.0.0.1:${port}`,
+    })
+      .collect("ref")
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BankIdTransportError);
+    expect(error).toMatchObject({
+      reason: "network",
+      cause: { code: "ECONNREFUSED" },
+    });
+  });
+
+  it("keeps request data out of errors", async () => {
+    respond = (_req, res) => {
+      res.socket?.destroy();
+    };
+    const personalNumber = "190010101010";
+    const error = await client()
+      .auth({ endUserIp: "192.0.2.1", requirement: { personalNumber } })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BankIdTransportError);
+    const text = `${JSON.stringify(error)} ${inspect(error, { depth: Infinity })}`;
+    expect(text).not.toContain(personalNumber);
+  });
+});
+
+describe("createBankIdClient with an https baseUrl", () => {
+  let tls: TlsFixtures;
+  let secure: HttpsServer;
+  let secureOrigin: string;
+  const peers: { subject: unknown; url: string }[] = [];
+
+  beforeAll(async () => {
+    tls = createTlsFixtures();
+    secure = createHttpsServer(
+      {
+        key: tls.serverKey,
+        cert: tls.serverCert,
+        ca: tls.caCert,
+        // Asks for a client certificate, so one sent would be seen.
+        requestCert: true,
+        rejectUnauthorized: false,
+      },
+      (req, res) => {
+        req.resume();
+        req.on("end", () => {
+          const certificate = (req.socket as TLSSocket).getPeerCertificate();
+          peers.push({
+            subject:
+              Object.keys(certificate).length === 0
+                ? undefined
+                : certificate.subject,
+            url: req.url ?? "",
+          });
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ orderRef: "ref", status: "pending" }));
+        });
+      },
+    );
+    secure.listen(0, "127.0.0.1");
+    await once(secure, "listening");
+    secureOrigin = `https://localhost:${(secure.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    secure.closeAllConnections();
+    secure.close();
+    await once(secure, "close");
+  });
+
+  afterEach(() => {
+    peers.length = 0;
+  });
+
+  it("refuses a server whose certificate Node does not trust", async () => {
+    const error = await createBankIdClient({
+      baseUrl: `${secureOrigin}/bankid`,
+    })
+      .collect("ref")
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BankIdTransportError);
+    expect(error).toMatchObject({ reason: "network" });
+    expect(peers).toHaveLength(0);
+  });
+
+  it("keeps verifying when NODE_TLS_REJECT_UNAUTHORIZED is 0", async () => {
+    const previous = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+    try {
+      const error = await createBankIdClient({ baseUrl: secureOrigin })
+        .collect("ref")
+        .catch((e: unknown) => e);
+      expect(error).toMatchObject({ reason: "network" });
+      expect(peers).toHaveLength(0);
+    } finally {
+      if (previous === undefined)
+        delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+      else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previous;
+    }
+  });
+
+  it("presents no client certificate to a server it trusts", async () => {
+    const bankid = createBankIdClient({
+      environment: "test",
+      transport: createTransportForUrl({
+        baseUrl: `${secureOrigin}/bankid/rp/v6.0/`,
+        ca: tls.caCert,
+      }),
+    });
+    expect(await bankid.collect("ref")).toEqual({
+      orderRef: "ref",
+      status: "pending",
+    });
+    expect(peers).toEqual([
+      { subject: undefined, url: "/bankid/rp/v6.0/collect" },
+    ]);
+  });
+});
+
+describe("the endpoint types", () => {
+  it("takes baseUrl alone, with an optional timeoutMs", () => {
+    expectTypeOf(
+      createBankIdClient({ baseUrl: "https://example.com" }),
+    ).toEqualTypeOf<BankIdClient>();
+    expectTypeOf(
+      createBankIdClient({
+        baseUrl: new URL("https://example.com"),
+        timeoutMs: 5000,
+      }),
+    ).toEqualTypeOf<BankIdClient>();
+  });
+
+  it("refuses baseUrl with any of the other options", () => {
+    const transport: BankIdTransport = async () => ({ status: 200, body: "" });
+    const withBaseUrl = {
+      environment: "test" as const,
+      transport,
+      baseUrl: origin,
+    };
+    // Compiled, never run: each call is refused at runtime too.
+    const typeOnly = () => [
+      // @ts-expect-error no environment with a baseUrl
+      createBankIdClient({ baseUrl: origin, environment: "test" }),
+      // @ts-expect-error no credentials with a baseUrl
+      createBankIdClient({ baseUrl: origin, credentials: testCredentials }),
+      // @ts-expect-error no ca with a baseUrl
+      createBankIdClient({ baseUrl: origin, ca: "pem" }),
+      // @ts-expect-error no transport with a baseUrl
+      createBankIdClient({ baseUrl: origin, transport }),
+      // @ts-expect-error no baseUrl with a transport
+      createBankIdClient({ environment: "test", transport, baseUrl: origin }),
+      // @ts-expect-error not even when the object is not a literal
+      createBankIdClient(withBaseUrl),
+    ];
+    expect(typeOnly).toBeTypeOf("function");
+    expect(() => createBankIdClient(withBaseUrl as never)).toThrow(TypeError);
+  });
+
+  it("keeps BankIdClientOptions as the last overload, for wrappers", () => {
+    expectTypeOf<
+      Parameters<typeof createBankIdClient>[0]
+    >().toEqualTypeOf<BankIdClientOptions>();
+    expectTypeOf<
+      ReturnType<typeof createBankIdClient>
+    >().toEqualTypeOf<BankIdClient>();
+    const wrap = (options: BankIdClientOptions) => createBankIdClient(options);
+    expectTypeOf(wrap).returns.toEqualTypeOf<BankIdClient>();
+    expectTypeOf<BankIdEndpointOptions>().not.toMatchTypeOf<BankIdClientOptions>();
+  });
+});
+
+describe("the mock names in bankid/testing", () => {
+  it("are the fake's function and marker under other names", () => {
+    expect(createMockBankId).toBe(createFakeBankId);
+    expect(mockMarker).toBe(fakeMarker);
+    expect(mockMarker).toBe("urn:bankid:testing:fake");
+    expectTypeOf<MockBankId>().toEqualTypeOf<FakeBankId>();
+    expectTypeOf<MockBankIdOptions>().toEqualTypeOf<
+      Parameters<typeof createFakeBankId>[0] & {}
+    >();
+  });
+});

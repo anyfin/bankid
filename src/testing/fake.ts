@@ -521,3 +521,12 @@ export const createFakeBankId = (
     await saveOrder(ctx, order);
   }
 };
+
+/** Another name for {@link createFakeBankId}, the same function. */
+export const createMockBankId: typeof createFakeBankId = createFakeBankId;
+
+/** Another name for {@link FakeBankId}. */
+export type MockBankId = FakeBankId;
+
+/** Another name for {@link FakeBankIdOptions}. */
+export type MockBankIdOptions = FakeBankIdOptions;

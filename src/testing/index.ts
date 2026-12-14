@@ -1,9 +1,12 @@
 export {
   createFakeBankId,
+  createMockBankId,
   type FakeBankId,
   type FakeBankIdOptions,
+  type MockBankId,
+  type MockBankIdOptions,
 } from "./fake.ts";
-export { fakeMarker, type FakeUser } from "./orders.ts";
+export { fakeMarker, mockMarker, type FakeUser } from "./orders.ts";
 export {
   createMemoryStore,
   type FakeBankIdStore,

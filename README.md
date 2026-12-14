@@ -27,6 +27,7 @@ The library has no runtime dependencies and holds no state. You keep the order w
 - [Testing](#testing)
 - [Certificates](#certificates)
 - [Wrapping the built-in transport](#wrapping-the-built-in-transport)
+- [Your own server in front of BankID](#your-own-server-in-front-of-bankid)
 
 ## Requirements
 
@@ -690,6 +691,26 @@ export const bankidWithTimings = createBankIdClient({
 ```
 
 The transport takes no timeout: the client's `timeoutMs` aborts each request's `signal`, which the built-in transport honours. Log the path and status, not the request body, which can hold personal numbers. Whatever a custom transport throws, including this wrapper, is rebuilt as a `BankIdTransportError` with reason `network`, as described under [Errors and user messages](#errors-and-user-messages).
+
+## Your own server in front of BankID
+
+If BankID is reached through a server of yours, such as a proxy that holds your relying-party certificate, create the client with `baseUrl` instead. That server must answer BankID's relying-party API: the same paths, request and response bodies, and error responses.
+
+```ts
+import { createBankIdClient } from "bankid";
+
+export const bankidViaProxy = createBankIdClient({
+  baseUrl: "https://bankid-proxy.example/bankid",
+});
+```
+
+- The client adds `/rp/v6.0/` and the endpoint, so `auth` goes to `https://bankid-proxy.example/bankid/rp/v6.0/auth`. A trailing slash makes no difference. Leave `/rp/v6.0` out: a `baseUrl` that ends in it throws, so the version is never added twice.
+- `baseUrl` is an `http:` or `https:` URL, as a string or a `URL`, without a user name, password, query or fragment, not even an empty `@`, `?` or `#`. A bad one throws a `TypeError` when you create the client, and the message does not repeat the URL.
+- `timeoutMs` is the only other option. `environment`, `credentials`, `ca` and `transport` cannot be combined with `baseUrl`: TypeScript refuses them, and so does the client at runtime.
+- The client sends no certificate and no credentials, and never calls BankID itself, not even when your server fails.
+- Over `https:`, Node.js must trust the server's certificate, through a public CA or `NODE_EXTRA_CA_CERTS`. `NODE_TLS_REJECT_UNAUTHORIZED=0` does not turn the check off. `http:` sends personal numbers in plain text, so use it only where nobody else can listen, such as on loopback.
+- Redirects are not followed. A `3xx` response fails as a `BankIdApiError` with that status.
+- Everything else is as with BankID: the checks before sending, the timeout, aborting, and the errors.
 
 ## More
 

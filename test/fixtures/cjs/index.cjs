@@ -1,4 +1,5 @@
 const { readFileSync } = require("node:fs");
+const { createServer } = require("node:http");
 const { join } = require("node:path");
 const {
   BankIdApiError,
@@ -14,7 +15,9 @@ const { describe: describeInBrowser, startUrl } = require("bankid/client");
 const {
   createFakeBankId,
   createMemoryStore,
+  createMockBankId,
   fakeMarker,
+  mockMarker,
   testCredentials,
 } = require("bankid/testing");
 
@@ -250,6 +253,172 @@ const main = async () => {
     environment: "test",
     transport: request => builtIn(request),
   });
+  // baseUrl: every endpoint through a loopback HTTP server that answers from a
+  // mock below a path prefix, with no certificate and no environment.
+  {
+    if (createMockBankId !== createFakeBankId || mockMarker !== fakeMarker)
+      fail("the mock names are not the fake's");
+    const mock = createMockBankId();
+    const urls = [];
+    const server = createServer((req, res) => {
+      const chunks = [];
+      req.on("data", chunk => chunks.push(chunk));
+      req.on("end", async () => {
+        urls.push(`${req.method} ${req.url} ${req.headers["content-type"]}`);
+        const response = await mock.transport({
+          method: "POST",
+          path: req.url.replace(/^\/prefix\/rp\/v6\.0/, ""),
+          body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+          signal: new AbortController().signal,
+        });
+        res.writeHead(response.status, { "Content-Type": "application/json" });
+        res.end(
+          typeof response.body === "string"
+            ? response.body
+            : JSON.stringify(response.body),
+        );
+      });
+    });
+    server.listen(0, "127.0.0.1");
+    await new Promise(resolve => server.once("listening", resolve));
+    try {
+      const baseUrl = `http://127.0.0.1:${server.address().port}/prefix/`;
+      const viaUrl = createBankIdClient({ baseUrl, timeoutMs: 5000 });
+      const money = { amount: "100,00", currency: "SEK" };
+      const bulk = {
+        payments: [
+          {
+            transactionType: "bankgiro",
+            recipient: { name: "Example Utility", accountNumber: "5050-1055" },
+            money,
+            date: "2030-12-01",
+          },
+        ],
+        sums: [money],
+      };
+      const personalNumber = "190010101010";
+      const auth = await viaUrl.auth({ endUserIp: "192.0.2.1" });
+      await mock.complete(auth.orderRef, { personalNumber });
+      const done = await viaUrl.collect(auth.orderRef);
+      if (
+        done.status !== "complete" ||
+        !Buffer.from(done.completionData.signature, "base64")
+          .toString("utf8")
+          .includes(mockMarker)
+      )
+        fail("unexpected collect through baseUrl");
+      // Each order is cancelled before the next, with the same personal number.
+      const starts = [
+        [
+          "sign",
+          () => viaUrl.sign({ endUserIp: "192.0.2.1", userVisibleData: "x" }),
+        ],
+        [
+          "payment",
+          () =>
+            viaUrl.payment({
+              endUserIp: "192.0.2.1",
+              userVisibleTransaction: {
+                transactionType: "card",
+                recipient: { name: "Example Shop" },
+                money,
+              },
+            }),
+        ],
+        [
+          "payment/bulk",
+          () =>
+            viaUrl.payment.bulk({
+              endUserIp: "192.0.2.1",
+              userVisibleTransactionBulk: bulk,
+            }),
+        ],
+        [
+          "phone/auth",
+          () => viaUrl.phone.auth({ callInitiator: "RP", personalNumber }),
+        ],
+        [
+          "phone/sign",
+          () =>
+            viaUrl.phone.sign({
+              callInitiator: "RP",
+              personalNumber,
+              userVisibleData: "x",
+            }),
+        ],
+        [
+          "phone/payment",
+          () =>
+            viaUrl.phone.payment({
+              callInitiator: "RP",
+              personalNumber,
+              userVisibleTransaction: {
+                transactionType: "direct",
+                recipient: { phoneNumber: "+46 70 123 45 67" },
+                money,
+              },
+            }),
+        ],
+        [
+          "phone/payment/bulk",
+          () =>
+            viaUrl.phone.payment.bulk({
+              callInitiator: "RP",
+              personalNumber,
+              userVisibleTransactionBulk: bulk,
+            }),
+        ],
+        [
+          "other/payment",
+          () =>
+            viaUrl.other.payment({
+              personalNumber,
+              userVisibleTransaction: {
+                transactionType: "npa",
+                recipient: { name: "Example Bank" },
+              },
+            }),
+        ],
+      ];
+      let lastOrderRef;
+      for (const [, start] of starts) {
+        lastOrderRef = (await start()).orderRef;
+        await viaUrl.cancel(lastOrderRef);
+      }
+      const paths = [
+        "auth",
+        "collect",
+        ...starts.flatMap(([path]) => [path, "cancel"]),
+      ];
+      if (
+        urls.join() !==
+        paths.map(p => `POST /prefix/rp/v6.0/${p} application/json`).join()
+      )
+        fail(`unexpected requests through baseUrl: ${urls.join()}`);
+      const gone = await viaUrl.collect(lastOrderRef).catch(e => e);
+      if (!(gone instanceof BankIdApiError) || gone.status !== 400)
+        fail("unexpected error through baseUrl");
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+    for (const options of [
+      { baseUrl: "http://127.0.0.1/", environment: "test" },
+      { baseUrl: "http://127.0.0.1/", credentials: testCredentials },
+      { baseUrl: "http://127.0.0.1/", transport: async () => ({}) },
+      { baseUrl: "http://user@127.0.0.1/" },
+      { baseUrl: "http://127.0.0.1/?" },
+      { baseUrl: "http://127.0.0.1/rp/v6.0" },
+    ]) {
+      let refused = false;
+      try {
+        createBankIdClient(options);
+      } catch (error) {
+        refused = error instanceof TypeError;
+      }
+      if (!refused) fail("a bad baseUrl option was accepted");
+    }
+  }
   if ("createNodeTransport" in require("bankid/client"))
     fail("createNodeTransport is reachable from bankid/client");
 };

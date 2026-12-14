@@ -20,6 +20,9 @@ import {
  */
 export const fakeMarker = "urn:bankid:testing:fake";
 
+/** Another name for {@link fakeMarker}, the same text. */
+export const mockMarker: typeof fakeMarker = fakeMarker;
+
 /** Who completes an order. */
 export interface FakeUser {
   /** 12 digits, such as `"190010101010"`. */

@@ -7,6 +7,9 @@ import {
   describe,
   qrCode,
   verifyReturn,
+  type BankIdClient,
+  type BankIdClientOptions,
+  type BankIdEndpointOptions,
   type BankIdOtherClient,
   type BankIdPaymentClient,
   type BankIdPhoneClient,
@@ -43,12 +46,16 @@ import {
 import {
   createFakeBankId,
   createMemoryStore,
+  createMockBankId,
   fakeMarker,
+  mockMarker,
   testCredentials,
   type FakeBankId,
   type FakeBankIdStore,
   type FakeUser,
   type JsonValue,
+  type MockBankId,
+  type MockBankIdOptions,
 } from "bankid/testing";
 
 const transport: BankIdTransport = async ({ path, body, signal }) => {
@@ -336,3 +343,43 @@ fake.complete("ref", { name: "No Number" });
 fake.complete("ref", user, { signature: "PHJlYWwvPg==" });
 // @ts-expect-error the store must have get, set and delete
 createFakeBankId({ store: { get: async () => undefined } });
+
+// A server of your own at baseUrl, as its own overload.
+const endpointOptions: BankIdEndpointOptions = {
+  baseUrl: "https://bankid-proxy.example/bankid",
+};
+export const viaEndpoint: BankIdClient = createBankIdClient(endpointOptions);
+export const viaEndpointUrl = createBankIdClient({
+  baseUrl: new URL("http://127.0.0.1:8080/"),
+  timeoutMs: 5000,
+});
+const url = "https://example.com";
+// @ts-expect-error no environment with a baseUrl
+createBankIdClient({ baseUrl: url, environment: "test" });
+// @ts-expect-error no credentials with a baseUrl
+createBankIdClient({ baseUrl: url, credentials: testCredentials });
+// @ts-expect-error no ca with a baseUrl
+createBankIdClient({ baseUrl: url, ca: "pem" });
+// @ts-expect-error no transport with a baseUrl
+createBankIdClient({ baseUrl: url, transport });
+// @ts-expect-error a baseUrl must be a string or URL
+createBankIdClient({ baseUrl: 1 });
+// The options of the last overload are the options from before baseUrl, so
+// wrappers typed with Parameters keep working.
+type LastOptions = Parameters<typeof createBankIdClient>[0];
+export const sameOptions: [LastOptions, BankIdClientOptions] extends [
+  BankIdClientOptions,
+  LastOptions,
+]
+  ? true
+  : false = true;
+export const wrapper = (
+  options: Parameters<typeof createBankIdClient>[0],
+): BankIdClient => createBankIdClient(options);
+export const typedWrapper = (options: BankIdClientOptions): BankIdClient =>
+  createBankIdClient(options);
+// @ts-expect-error a wrapper typed with BankIdClientOptions takes no baseUrl
+typedWrapper(endpointOptions);
+const mockOptions: MockBankIdOptions = { store };
+export const mock: MockBankId = createMockBankId(mockOptions);
+export const sameMarker: typeof fakeMarker = mockMarker;
