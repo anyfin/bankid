@@ -351,6 +351,7 @@ const endpointOptions: BankIdEndpointOptions = {
 export const viaEndpoint: BankIdClient = createBankIdClient(endpointOptions);
 export const viaEndpointUrl = createBankIdClient({
   baseUrl: new URL("http://127.0.0.1:8080/"),
+  allowInsecureHttp: true,
   timeoutMs: 5000,
 });
 const url = "https://example.com";
@@ -393,9 +394,14 @@ export const eitherWrapper = (options: EitherOptions): BankIdClient =>
 export const mixedFromConfig = (options: EitherOptions) =>
   // @ts-expect-error options that mix the two kinds are refused
   createBankIdClient({ ...options, baseUrl: url, environment: "test" });
-// Plain http to a host other than loopback needs allowInsecureHttp.
+// Plain http to any host, localhost included, needs allowInsecureHttp. Only
+// the runtime check refuses it without, since a URL's type has no scheme.
 export const viaServiceName = createBankIdClient({
   baseUrl: "http://bankid-proxy:8080/",
+  allowInsecureHttp: true,
+});
+export const viaLocalhost = createBankIdClient({
+  baseUrl: "http://localhost:8080/",
   allowInsecureHttp: true,
 });
 // @ts-expect-error allowInsecureHttp is only for a baseUrl

@@ -129,8 +129,13 @@ afterEach(() => {
 });
 mock = createMockBankId();
 
+// The test server speaks plain http, which needs allowInsecureHttp.
 const client = (options: Partial<BankIdEndpointOptions> = {}): BankIdClient =>
-  createBankIdClient({ baseUrl: `${origin}${prefix}`, ...options });
+  createBankIdClient({
+    baseUrl: `${origin}${prefix}`,
+    allowInsecureHttp: true,
+    ...options,
+  });
 
 const money: Money = { amount: "100,00", currency: "SEK" };
 const transfer: BulkPayment = {
@@ -303,7 +308,9 @@ describe("createBankIdClient with baseUrl", () => {
       );
     };
     for (const [baseUrl] of cases)
-      await createBankIdClient({ baseUrl }).auth({ endUserIp: "192.0.2.1" });
+      await createBankIdClient({ baseUrl, allowInsecureHttp: true }).auth({
+        endUserIp: "192.0.2.1",
+      });
     expect(received.map(({ url }) => url)).toEqual(cases.map(([, url]) => url));
   });
 
@@ -311,45 +318,78 @@ describe("createBankIdClient with baseUrl", () => {
     ["localhost", "http://localhost:8080", "http://localhost:8080"],
     ["localhost in capitals", "http://LOCALHOST/", "http://localhost"],
     ["a loopback address", "http://127.0.0.1:8080", "http://127.0.0.1:8080"],
-    ["any 127.x.x.x address", "http://127.1.2.3/", "http://127.1.2.3"],
+    ["another 127.x.x.x address", "http://127.1.2.3/", "http://127.1.2.3"],
     ["127.0.0.1 written short", "http://127.1/", "http://127.0.0.1"],
     ["an IPv6 loopback address", "http://[::1]:8080/", "http://[::1]:8080"],
     ["::1 written long", "http://[0:0:0:0:0:0:0:1]/", "http://[::1]"],
-  ])("takes plain http to %s", (_name, baseUrl, root) => {
-    expect(apiRootFor(baseUrl)).toEqual({ root: `${root}/rp/v6.0/` });
-    expect(() => createBankIdClient({ baseUrl })).not.toThrow();
-  });
+    [
+      "a service name on a container network",
+      "http://bankid-proxy:8080/",
+      "http://bankid-proxy:8080",
+    ],
+    ["a private IPv4 address", "http://10.0.0.5/", "http://10.0.0.5"],
+    ["another private address", "http://192.168.1.10/", "http://192.168.1.10"],
+    ["a public host", "http://example.com/", "http://example.com"],
+    [
+      "localhost with a trailing dot",
+      "http://localhost./",
+      "http://localhost.",
+    ],
+    [
+      "an IPv4-mapped IPv6 address",
+      "http://[::ffff:127.0.0.1]/",
+      "http://[::ffff:7f00:1]",
+    ],
+    ["an unspecified address", "http://0.0.0.0/", "http://0.0.0.0"],
+  ])(
+    "refuses plain http to %s unless allowInsecureHttp is true",
+    (_name, baseUrl, root) => {
+      expect(apiRootFor(baseUrl)).toEqual({
+        problem: "must be https: unless allowInsecureHttp is true",
+      });
+      for (const options of [
+        { baseUrl },
+        { baseUrl: new URL(baseUrl) },
+        { baseUrl, allowInsecureHttp: false },
+      ])
+        expect(() => createBankIdClient(options)).toThrow(
+          new TypeError(
+            "createBankIdClient: baseUrl must be https: unless allowInsecureHttp is true",
+          ),
+        );
+      expect(apiRootFor(baseUrl, { allowInsecureHttp: true })).toEqual({
+        root: `${root}/rp/v6.0/`,
+      });
+      expect(() =>
+        createBankIdClient({ baseUrl, allowInsecureHttp: true }),
+      ).not.toThrow();
+    },
+  );
 
-  it.each([
-    ["a service name on a container network", "http://bankid-proxy:8080/"],
-    ["a private IPv4 address", "http://10.0.0.5/"],
-    ["another private IPv4 address", "http://192.168.1.10/"],
-    ["a public host", "http://example.com/"],
-    ["a name that only starts like localhost", "http://localhost.example/"],
-    ["localhost with a trailing dot", "http://localhost./"],
-    ["a name that starts like 127.0.0.1", "http://127.0.0.1.example/"],
-    ["an IPv4-mapped IPv6 address", "http://[::ffff:127.0.0.1]/"],
-    ["an unspecified address", "http://0.0.0.0/"],
-  ])("refuses plain http to %s without allowInsecureHttp", (_name, baseUrl) => {
-    for (const options of [{ baseUrl }, { baseUrl, allowInsecureHttp: false }])
-      expect(() => createBankIdClient(options)).toThrow(
-        new TypeError(
-          "createBankIdClient: baseUrl must be https: unless its host is localhost, 127.x.x.x or [::1], or allowInsecureHttp is true",
-        ),
+  it("calls a loopback server over plain http only with allowInsecureHttp", async () => {
+    const port = new URL(origin).port;
+    for (const host of ["localhost", "127.0.0.1"]) {
+      const baseUrl = `http://${host}:${port}${prefix}`;
+      expect(() => createBankIdClient({ baseUrl })).toThrow(
+        "must be https: unless allowInsecureHttp is true",
       );
-    expect(() =>
-      createBankIdClient({ baseUrl, allowInsecureHttp: true }),
-    ).not.toThrow();
+      const order = await createBankIdClient({
+        baseUrl,
+        allowInsecureHttp: true,
+      }).auth({ endUserIp: "192.0.2.1" });
+      expect(order.orderRef).toEqual(expect.any(String));
+    }
+    expect(received.map(({ url }) => url)).toEqual([
+      `${apiRoot}auth`,
+      `${apiRoot}auth`,
+    ]);
   });
 
-  it("takes a service name on a container network with allowInsecureHttp", () => {
+  it("keeps a path on a container service name with allowInsecureHttp", () => {
     const baseUrl = "http://bankid-proxy:8080/bankid";
     expect(apiRootFor(baseUrl, { allowInsecureHttp: true })).toEqual({
       root: "http://bankid-proxy:8080/bankid/rp/v6.0/",
     });
-    expect(() =>
-      createBankIdClient({ baseUrl, allowInsecureHttp: true }),
-    ).not.toThrow();
   });
 
   it("takes https to any host, with or without allowInsecureHttp", () => {
@@ -610,6 +650,7 @@ describe("createBankIdClient with baseUrl", () => {
     await once(closed, "close");
     const error = await createBankIdClient({
       baseUrl: `http://127.0.0.1:${port}`,
+      allowInsecureHttp: true,
     })
       .collect("ref")
       .catch((e: unknown) => e);

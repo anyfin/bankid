@@ -253,8 +253,9 @@ const main = async () => {
     environment: "test",
     transport: request => builtIn(request),
   });
-  // baseUrl: every endpoint through a loopback HTTP server that answers from a
-  // mock below a path prefix, with no certificate and no environment.
+  // baseUrl: every endpoint through a plain HTTP server on 127.0.0.1 that
+  // answers from a mock below a path prefix, with no certificate and no
+  // environment. Plain http needs allowInsecureHttp, loopback included.
   {
     if (createMockBankId !== createFakeBankId || mockMarker !== fakeMarker)
       fail("the mock names are not the fake's");
@@ -283,7 +284,11 @@ const main = async () => {
     await new Promise(resolve => server.once("listening", resolve));
     try {
       const baseUrl = `http://127.0.0.1:${server.address().port}/prefix/`;
-      const viaUrl = createBankIdClient({ baseUrl, timeoutMs: 5000 });
+      const viaUrl = createBankIdClient({
+        baseUrl,
+        allowInsecureHttp: true,
+        timeoutMs: 5000,
+      });
       const money = { amount: "100,00", currency: "SEK" };
       const bulk = {
         payments: [
@@ -404,14 +409,18 @@ const main = async () => {
     }
     // Options that may be either kind, chosen at runtime as from a config.
     for (const options of [
-      { baseUrl: "http://localhost:8080/" },
-      { baseUrl: "http://[::1]:8080/" },
+      { baseUrl: "http://localhost:8080/", allowInsecureHttp: true },
+      { baseUrl: "http://127.0.0.1:8080/", allowInsecureHttp: true },
+      { baseUrl: "http://[::1]:8080/", allowInsecureHttp: true },
       { baseUrl: "http://bankid-proxy:8080/", allowInsecureHttp: true },
       { baseUrl: "https://bankid-proxy.example/" },
       { environment: "test", transport: async () => ({}) },
     ])
       createBankIdClient(options);
     for (const options of [
+      { baseUrl: "http://localhost:8080/" },
+      { baseUrl: "http://127.0.0.1:8080/", allowInsecureHttp: false },
+      { baseUrl: "http://[::1]:8080/" },
       { baseUrl: "http://bankid-proxy:8080/" },
       { baseUrl: "http://10.0.0.5/", allowInsecureHttp: false },
       { baseUrl: "http://127.0.0.1/", allowInsecureHttp: "true" },

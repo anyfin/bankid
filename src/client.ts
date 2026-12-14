@@ -124,15 +124,15 @@ export interface BankIdEndpointOptions {
    * `"https://bankid-proxy.example/bankid"` gets `auth` requests at
    * `https://bankid-proxy.example/bankid/rp/v6.0/auth`. Over `https:` the
    * server's certificate must be trusted by Node.js. `http:` sends personal
-   * numbers in plain text, so it is taken only for a loopback host
-   * (`localhost`, `127.x.x.x` or `[::1]`) unless `allowInsecureHttp` is
-   * `true`.
+   * numbers in plain text, so it is taken only when `allowInsecureHttp` is
+   * `true`, whatever the host, `localhost` included.
    */
   baseUrl: string | URL;
   /**
-   * Allows an `http:` base URL whose host is not loopback, such as a service
-   * name on a container network. Set it only where nobody else can listen.
-   * It has no effect on an `https:` base URL. Default `false`.
+   * Allows an `http:` base URL, such as `localhost` in a test or a service
+   * name on a container network. Without it, every `http:` base URL is
+   * refused. Set it only where nobody else can listen. It has no effect on
+   * an `https:` base URL. Default `false`.
    */
   allowInsecureHttp?: boolean;
   /**

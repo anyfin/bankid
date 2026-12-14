@@ -241,13 +241,6 @@ export const createNodeTransport = (
 // The API path and version the client speaks, below a base URL.
 const apiPath = "rp/v6.0/";
 
-// A parsed URL's host, which the parser lowercases and writes in canonical
-// form: an IPv4 address in dotted decimal, an IPv6 address compressed.
-const isLoopbackHost = (hostname: string): boolean =>
-  hostname === "localhost" ||
-  hostname === "[::1]" ||
-  /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
-
 /**
  * The API root for a `baseUrl` option, the base URL followed by `/rp/v6.0/`,
  * or what is wrong with it. The problem never contains the URL, which can
@@ -290,15 +283,8 @@ export const apiRootFor = (
   if (authority === "") return { problem: 'must have a host right after "//"' };
   if (text.includes("?")) return { problem: "must not have a query" };
   if (text.includes("#")) return { problem: "must not have a fragment" };
-  if (
-    url.protocol === "http:" &&
-    !allowInsecureHttp &&
-    !isLoopbackHost(url.hostname)
-  )
-    return {
-      problem:
-        "must be https: unless its host is localhost, 127.x.x.x or [::1], or allowInsecureHttp is true",
-    };
+  if (url.protocol === "http:" && !allowInsecureHttp)
+    return { problem: "must be https: unless allowInsecureHttp is true" };
   const prefix = url.pathname.replace(/\/+$/, "");
   let decoded = prefix;
   try {
