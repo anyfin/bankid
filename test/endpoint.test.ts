@@ -294,7 +294,7 @@ describe("createBankIdClient with baseUrl", () => {
       [`${origin}/v6.0`, "/v6.0/rp/v6.0/auth"],
       [`${origin}/rp/vault`, "/rp/vault/rp/v6.0/auth"],
       [new URL(`${origin}/bankid`), "/bankid/rp/v6.0/auth"],
-      [`HTTP://LOCALHOST:${port}/BankID`, "/BankID/rp/v6.0/auth"],
+      [`HTTP://127.0.0.1:${port}/BankID`, "/BankID/rp/v6.0/auth"],
     ];
     respond = (_req, res) => {
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -367,22 +367,17 @@ describe("createBankIdClient with baseUrl", () => {
   );
 
   it("calls a loopback server over plain http only with allowInsecureHttp", async () => {
-    const port = new URL(origin).port;
-    for (const host of ["localhost", "127.0.0.1"]) {
-      const baseUrl = `http://${host}:${port}${prefix}`;
-      expect(() => createBankIdClient({ baseUrl })).toThrow(
-        "must be https: unless allowInsecureHttp is true",
-      );
-      const order = await createBankIdClient({
-        baseUrl,
-        allowInsecureHttp: true,
-      }).auth({ endUserIp: "192.0.2.1" });
-      expect(order.orderRef).toEqual(expect.any(String));
-    }
-    expect(received.map(({ url }) => url)).toEqual([
-      `${apiRoot}auth`,
-      `${apiRoot}auth`,
-    ]);
+    // The server's own address, as localhost could resolve to ::1 first.
+    const baseUrl = `${origin}${prefix}`;
+    expect(() => createBankIdClient({ baseUrl })).toThrow(
+      "must be https: unless allowInsecureHttp is true",
+    );
+    const order = await createBankIdClient({
+      baseUrl,
+      allowInsecureHttp: true,
+    }).auth({ endUserIp: "192.0.2.1" });
+    expect(order.orderRef).toEqual(expect.any(String));
+    expect(received.map(({ url }) => url)).toEqual([`${apiRoot}auth`]);
   });
 
   it("keeps a path on a container service name with allowInsecureHttp", () => {
@@ -710,7 +705,7 @@ describe("createBankIdClient with an https baseUrl", () => {
     );
     secure.listen(0, "127.0.0.1");
     await once(secure, "listening");
-    secureOrigin = `https://localhost:${(secure.address() as AddressInfo).port}`;
+    secureOrigin = `https://127.0.0.1:${(secure.address() as AddressInfo).port}`;
   });
 
   afterAll(async () => {
