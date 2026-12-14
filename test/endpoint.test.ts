@@ -1,5 +1,7 @@
 import { Buffer } from "node:buffer";
+import { execFile } from "node:child_process";
 import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import {
   createServer as createHttpServer,
   type IncomingHttpHeaders,
@@ -12,8 +14,10 @@ import {
   type Server as HttpsServer,
 } from "node:https";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
-import { inspect } from "node:util";
+import { inspect, promisify } from "node:util";
 import {
   afterAll,
   afterEach,
@@ -34,7 +38,7 @@ import {
   type BulkPayment,
   type Money,
 } from "../src/index.ts";
-import { createTransportForUrl } from "../src/node-transport.ts";
+import { apiRootFor, createTransportForUrl } from "../src/node-transport.ts";
 import {
   createFakeBankId,
   createMockBankId,
@@ -46,6 +50,8 @@ import {
   type MockBankIdOptions,
 } from "../src/testing/index.ts";
 import { createTlsFixtures, type TlsFixtures } from "./tls-fixtures.ts";
+
+const execFileAsync = promisify(execFile);
 
 interface Received {
   method: string;
@@ -302,6 +308,19 @@ describe("createBankIdClient with baseUrl", () => {
   });
 
   it.each([
+    ["a loopback address", "http://127.0.0.1:8080", "http://127.0.0.1:8080"],
+    ["an IPv6 loopback address", "http://[::1]:8080/", "http://[::1]:8080"],
+    [
+      "a service name on a container network",
+      "http://bankid-proxy:8080/bankid",
+      "http://bankid-proxy:8080/bankid",
+    ],
+  ])("takes plain http to %s", (_name, baseUrl, root) => {
+    expect(apiRootFor(baseUrl)).toEqual({ root: `${root}/rp/v6.0/` });
+    expect(() => createBankIdClient({ baseUrl })).not.toThrow();
+  });
+
+  it.each([
     ["not a string", 42, "must be an http: or https: URL"],
     ["empty", "", "must be an http: or https: URL"],
     ["relative", "/bankid", "must be an http: or https: URL"],
@@ -337,6 +356,19 @@ describe("createBankIdClient with baseUrl", () => {
     ],
     ["another API version", "https://example.com/x/RP/V5.1", '"/rp/v6.0"'],
     ["a major API version", "https://example.com/rp/v7//", '"/rp/v6.0"'],
+    [
+      "the API version and an endpoint",
+      "https://example.com/bankid/rp/v6.0/auth",
+      '"/rp/v6.0"',
+    ],
+    ["an encoded API version", "https://example.com/rp/v6%2E0", '"/rp/v6.0"'],
+    ["an encoded API path", "https://example.com/%72p/v6.0/", '"/rp/v6.0"'],
+    [
+      "user info after extra slashes",
+      "https:///user:secret@example.com/",
+      "user name or password",
+    ],
+    ["no host after the slashes", "https:///example.com/", "must have a host"],
   ])("refuses a base URL with %s", (_name, baseUrl, problem) => {
     const create = () =>
       createBankIdClient({ baseUrl: baseUrl as string | URL });
@@ -613,6 +645,42 @@ describe("createBankIdClient with an https baseUrl", () => {
     expect(peers).toEqual([
       { subject: undefined, url: "/bankid/rp/v6.0/collect" },
     ]);
+  });
+
+  it("calls a server whose CA is trusted through NODE_EXTRA_CA_CERTS", async () => {
+    // Node reads NODE_EXTRA_CA_CERTS only at startup, so the client runs in a
+    // process of its own, through the public baseUrl option.
+    const dir = mkdtempSync(join(tmpdir(), "bankid-extra-ca-"));
+    try {
+      const caFile = join(dir, "ca.pem");
+      writeFileSync(caFile, tls.caCert);
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        NODE_EXTRA_CA_CERTS: caFile,
+        BANKID_ENTRY: new URL("../src/index.ts", import.meta.url).href,
+        BANKID_BASE_URL: `${secureOrigin}/bankid`,
+      };
+      delete env.NODE_TLS_REJECT_UNAUTHORIZED;
+      const child = [
+        "const { createBankIdClient } = await import(process.env.BANKID_ENTRY);",
+        "const bankid = createBankIdClient({ baseUrl: process.env.BANKID_BASE_URL });",
+        'process.stdout.write(JSON.stringify(await bankid.collect("ref")));',
+      ].join("\n");
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        ["--no-warnings", "--input-type=module", "--eval", child],
+        { env, timeout: 20_000 },
+      );
+      expect(JSON.parse(stdout)).toEqual({
+        orderRef: "ref",
+        status: "pending",
+      });
+      expect(peers).toEqual([
+        { subject: undefined, url: "/bankid/rp/v6.0/collect" },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

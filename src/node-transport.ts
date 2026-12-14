@@ -275,14 +275,24 @@ export const apiRootFor = (
   const authority = /^https?:\/\/([^/?#]*)/i.exec(text)?.[1];
   if (authority === undefined)
     return { problem: 'must start with "http://" or "https://"' };
-  if (authority.includes("@"))
+  if (authority.includes("@") || url.username !== "" || url.password !== "")
     return { problem: "must not contain a user name or password" };
+  // The parser skips extra slashes, so "https:///host" would reach a host
+  // that the text above never checked.
+  if (authority === "") return { problem: 'must have a host right after "//"' };
   if (text.includes("?")) return { problem: "must not have a query" };
   if (text.includes("#")) return { problem: "must not have a fragment" };
   const prefix = url.pathname.replace(/\/+$/, "");
-  if (/\/rp\/v[0-9]+(?:\.[0-9]+)*$/i.test(prefix))
+  let decoded = prefix;
+  try {
+    decoded = decodeURIComponent(prefix);
+  } catch {
+    // Not valid percent-encoding: check the path as it is.
+  }
+  if (/(?:^|\/)rp\/v[0-9]+(?:\.[0-9]+)*(?:\/|$)/i.test(decoded))
     return {
-      problem: `must not end in "/rp/v6.0", which the client adds itself`,
+      problem:
+        'must not contain an API version such as "/rp/v6.0", which the client adds itself',
     };
   return { root: `${url.origin}${prefix}/${apiPath}` };
 };

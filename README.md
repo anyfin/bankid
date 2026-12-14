@@ -704,11 +704,11 @@ export const bankidViaProxy = createBankIdClient({
 });
 ```
 
-- The client adds `/rp/v6.0/` and the endpoint, so `auth` goes to `https://bankid-proxy.example/bankid/rp/v6.0/auth`. A trailing slash makes no difference. Leave `/rp/v6.0` out: a `baseUrl` that ends in it throws, so the version is never added twice.
-- `baseUrl` is an `http:` or `https:` URL, as a string or a `URL`, without a user name, password, query or fragment, not even an empty `@`, `?` or `#`. A bad one throws a `TypeError` when you create the client, and the message does not repeat the URL.
+- The client adds `/rp/v6.0/` and the endpoint, so `auth` goes to `https://bankid-proxy.example/bankid/rp/v6.0/auth`. A trailing slash makes no difference. Leave `/rp/v6.0` out: a `baseUrl` whose path already has an API version throws, so the version is never added twice.
+- `baseUrl` is an `http:` or `https:` URL, as a string or a `URL`, without a user name, password, query or fragment, not even an empty `@`, `?` or `#`, and without spaces, control characters or backslashes. A bad one throws a `TypeError` when you create the client, and the message does not repeat the URL.
 - `timeoutMs` is the only other option. `environment`, `credentials`, `ca` and `transport` cannot be combined with `baseUrl`: TypeScript refuses them, and so does the client at runtime.
-- The client sends no certificate and no credentials, and never calls BankID itself, not even when your server fails.
-- Over `https:`, Node.js must trust the server's certificate, through a public CA or `NODE_EXTRA_CA_CERTS`. `NODE_TLS_REJECT_UNAUTHORIZED=0` does not turn the check off. `http:` sends personal numbers in plain text, so use it only where nobody else can listen, such as on loopback.
+- The client sends no certificate and no credentials, and never calls BankID itself, not even when your server fails. Your server holds your relying-party certificate, so let only your own services reach it.
+- Over `https:`, Node.js must trust the server's certificate, through a public CA or `NODE_EXTRA_CA_CERTS`. `NODE_TLS_REJECT_UNAUTHORIZED=0` does not turn the check off. `http:` sends personal numbers in plain text, so use it only where nobody else can listen, such as on loopback or a container network only your services share.
 - Redirects are not followed. A `3xx` response fails as a `BankIdApiError` with that status.
 - Everything else is as with BankID: the checks before sending, the timeout, aborting, and the errors.
 

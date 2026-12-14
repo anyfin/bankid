@@ -364,8 +364,8 @@ createBankIdClient({ baseUrl: url, ca: "pem" });
 createBankIdClient({ baseUrl: url, transport });
 // @ts-expect-error a baseUrl must be a string or URL
 createBankIdClient({ baseUrl: 1 });
-// The options of the last overload are the options from before baseUrl, so
-// wrappers typed with Parameters keep working.
+// Parameters reads the last overload, so wrappers typed with it get
+// BankIdClientOptions.
 type LastOptions = Parameters<typeof createBankIdClient>[0];
 export const sameOptions: [LastOptions, BankIdClientOptions] extends [
   BankIdClientOptions,
