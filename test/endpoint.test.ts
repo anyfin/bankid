@@ -745,9 +745,19 @@ describe("createBankIdClient with an https baseUrl", () => {
         "const bankid = createBankIdClient({ baseUrl: process.env.BANKID_BASE_URL });",
         'process.stdout.write(JSON.stringify(await bankid.collect("ref")));',
       ].join("\n");
+      // Node 22 before 22.18 strips TypeScript types only when asked.
+      const stripTypes = process.features.typescript
+        ? []
+        : ["--experimental-strip-types"];
       const { stdout } = await execFileAsync(
         process.execPath,
-        ["--no-warnings", "--input-type=module", "--eval", child],
+        [
+          ...stripTypes,
+          "--no-warnings",
+          "--input-type=module",
+          "--eval",
+          child,
+        ],
         { env, timeout: 20_000 },
       );
       expect(JSON.parse(stdout)).toEqual({
