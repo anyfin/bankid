@@ -430,7 +430,24 @@ createBankIdClient({
     server.closeAllConnections();
     server.close();
   }
+  // Options that may be either kind, chosen at runtime as from a config.
   for (const options of [
+    { baseUrl: "http://localhost:8080/" },
+    { baseUrl: "http://[::1]:8080/" },
+    { baseUrl: "http://bankid-proxy:8080/", allowInsecureHttp: true },
+    { baseUrl: "https://bankid-proxy.example/" },
+    { environment: "test", transport: async () => ({}) },
+  ])
+    createBankIdClient(options);
+  for (const options of [
+    { baseUrl: "http://bankid-proxy:8080/" },
+    { baseUrl: "http://10.0.0.5/", allowInsecureHttp: false },
+    { baseUrl: "http://127.0.0.1/", allowInsecureHttp: "true" },
+    {
+      environment: "test",
+      transport: async () => ({}),
+      allowInsecureHttp: true,
+    },
     { baseUrl: "http://127.0.0.1/", environment: "test" },
     { baseUrl: "http://127.0.0.1/", credentials: testCredentials },
     { baseUrl: "http://127.0.0.1/", transport: async () => ({}) },

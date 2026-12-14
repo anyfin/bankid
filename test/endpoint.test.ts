@@ -308,17 +308,96 @@ describe("createBankIdClient with baseUrl", () => {
   });
 
   it.each([
+    ["localhost", "http://localhost:8080", "http://localhost:8080"],
+    ["localhost in capitals", "http://LOCALHOST/", "http://localhost"],
     ["a loopback address", "http://127.0.0.1:8080", "http://127.0.0.1:8080"],
+    ["any 127.x.x.x address", "http://127.1.2.3/", "http://127.1.2.3"],
+    ["127.0.0.1 written short", "http://127.1/", "http://127.0.0.1"],
     ["an IPv6 loopback address", "http://[::1]:8080/", "http://[::1]:8080"],
-    [
-      "a service name on a container network",
-      "http://bankid-proxy:8080/bankid",
-      "http://bankid-proxy:8080/bankid",
-    ],
+    ["::1 written long", "http://[0:0:0:0:0:0:0:1]/", "http://[::1]"],
   ])("takes plain http to %s", (_name, baseUrl, root) => {
     expect(apiRootFor(baseUrl)).toEqual({ root: `${root}/rp/v6.0/` });
     expect(() => createBankIdClient({ baseUrl })).not.toThrow();
   });
+
+  it.each([
+    ["a service name on a container network", "http://bankid-proxy:8080/"],
+    ["a private IPv4 address", "http://10.0.0.5/"],
+    ["another private IPv4 address", "http://192.168.1.10/"],
+    ["a public host", "http://example.com/"],
+    ["a name that only starts like localhost", "http://localhost.example/"],
+    ["localhost with a trailing dot", "http://localhost./"],
+    ["a name that starts like 127.0.0.1", "http://127.0.0.1.example/"],
+    ["an IPv4-mapped IPv6 address", "http://[::ffff:127.0.0.1]/"],
+    ["an unspecified address", "http://0.0.0.0/"],
+  ])("refuses plain http to %s without allowInsecureHttp", (_name, baseUrl) => {
+    for (const options of [{ baseUrl }, { baseUrl, allowInsecureHttp: false }])
+      expect(() => createBankIdClient(options)).toThrow(
+        new TypeError(
+          "createBankIdClient: baseUrl must be https: unless its host is localhost, 127.x.x.x or [::1], or allowInsecureHttp is true",
+        ),
+      );
+    expect(() =>
+      createBankIdClient({ baseUrl, allowInsecureHttp: true }),
+    ).not.toThrow();
+  });
+
+  it("takes a service name on a container network with allowInsecureHttp", () => {
+    const baseUrl = "http://bankid-proxy:8080/bankid";
+    expect(apiRootFor(baseUrl, { allowInsecureHttp: true })).toEqual({
+      root: "http://bankid-proxy:8080/bankid/rp/v6.0/",
+    });
+    expect(() =>
+      createBankIdClient({ baseUrl, allowInsecureHttp: true }),
+    ).not.toThrow();
+  });
+
+  it("takes https to any host, with or without allowInsecureHttp", () => {
+    for (const allowInsecureHttp of [undefined, false, true])
+      expect(() =>
+        createBankIdClient({
+          baseUrl: "https://bankid-proxy.example/",
+          ...(allowInsecureHttp === undefined ? {} : { allowInsecureHttp }),
+        }),
+      ).not.toThrow();
+  });
+
+  it.each([["true"], [1], [null], [{}]])(
+    "refuses allowInsecureHttp %j",
+    allowInsecureHttp => {
+      expect(() =>
+        createBankIdClient({
+          baseUrl: "http://bankid-proxy:8080/",
+          allowInsecureHttp,
+        } as never),
+      ).toThrow(
+        new TypeError(
+          "createBankIdClient: allowInsecureHttp must be true or false",
+        ),
+      );
+    },
+  );
+
+  it.each([[true], [false]])(
+    "refuses allowInsecureHttp %j without a baseUrl",
+    allowInsecureHttp => {
+      const transport: BankIdTransport = async () => ({
+        status: 200,
+        body: "{}",
+      });
+      expect(() =>
+        createBankIdClient({
+          environment: "test",
+          transport,
+          allowInsecureHttp,
+        } as never),
+      ).toThrow(
+        new TypeError(
+          "createBankIdClient: allowInsecureHttp is only used with baseUrl",
+        ),
+      );
+    },
+  );
 
   it.each([
     ["not a string", 42, "must be an http: or https: URL"],
@@ -704,6 +783,7 @@ describe("the endpoint types", () => {
       transport,
       baseUrl: origin,
     };
+    const allowInsecureHttp = true;
     // Compiled, never run: each call is refused at runtime too.
     const typeOnly = () => [
       // @ts-expect-error no environment with a baseUrl
@@ -718,9 +798,41 @@ describe("the endpoint types", () => {
       createBankIdClient({ environment: "test", transport, baseUrl: origin }),
       // @ts-expect-error not even when the object is not a literal
       createBankIdClient(withBaseUrl),
+      // @ts-expect-error allowInsecureHttp only with a baseUrl
+      createBankIdClient({ environment: "test", transport, allowInsecureHttp }),
+      createBankIdClient({
+        environment: "test",
+        credentials: testCredentials,
+        // @ts-expect-error allowInsecureHttp only with a baseUrl
+        allowInsecureHttp: false,
+      }),
+      // @ts-expect-error allowInsecureHttp is true or false
+      createBankIdClient({ baseUrl: origin, allowInsecureHttp: "true" }),
     ];
     expect(typeOnly).toBeTypeOf("function");
     expect(() => createBankIdClient(withBaseUrl as never)).toThrow(TypeError);
+  });
+
+  it("takes options typed as either kind", () => {
+    const transport: BankIdTransport = async () => ({ status: 200, body: "" });
+    const fromConfig = (
+      useEndpoint: boolean,
+    ): BankIdClientOptions | BankIdEndpointOptions =>
+      useEndpoint
+        ? { baseUrl: "http://bankid-proxy:8080/", allowInsecureHttp: true }
+        : { environment: "test", transport };
+    expectTypeOf(
+      createBankIdClient(fromConfig(true)),
+    ).toEqualTypeOf<BankIdClient>();
+    expect(() => createBankIdClient(fromConfig(true))).not.toThrow();
+    expect(() => createBankIdClient(fromConfig(false))).not.toThrow();
+    const typeOnly = (options: BankIdClientOptions | BankIdEndpointOptions) => [
+      // @ts-expect-error a wrapper typed with Parameters takes one kind only
+      ((wrapped: Parameters<typeof createBankIdClient>[0]) => wrapped)(options),
+      // @ts-expect-error mixed options are still refused
+      createBankIdClient({ ...options, baseUrl: origin, environment: "test" }),
+    ];
+    expect(typeOnly).toBeTypeOf("function");
   });
 
   it("keeps BankIdClientOptions as the last overload, for wrappers", () => {

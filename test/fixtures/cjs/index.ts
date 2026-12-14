@@ -380,6 +380,28 @@ export const typedWrapper = (options: BankIdClientOptions): BankIdClient =>
   createBankIdClient(options);
 // @ts-expect-error a wrapper typed with BankIdClientOptions takes no baseUrl
 typedWrapper(endpointOptions);
+// Options typed as either kind, such as a config value.
+type EitherOptions = BankIdClientOptions | BankIdEndpointOptions;
+export const fromConfig = (config: { bankid: EitherOptions }): BankIdClient =>
+  createBankIdClient(config.bankid);
+export const either: EitherOptions[] = [
+  endpointOptions,
+  { environment: "test", transport },
+];
+export const eitherWrapper = (options: EitherOptions): BankIdClient =>
+  createBankIdClient(options);
+export const mixedFromConfig = (options: EitherOptions) =>
+  // @ts-expect-error options that mix the two kinds are refused
+  createBankIdClient({ ...options, baseUrl: url, environment: "test" });
+// Plain http to a host other than loopback needs allowInsecureHttp.
+export const viaServiceName = createBankIdClient({
+  baseUrl: "http://bankid-proxy:8080/",
+  allowInsecureHttp: true,
+});
+// @ts-expect-error allowInsecureHttp is only for a baseUrl
+createBankIdClient({ environment: "test", transport, allowInsecureHttp: true });
+// @ts-expect-error allowInsecureHttp is true or false
+createBankIdClient({ baseUrl: url, allowInsecureHttp: "yes" });
 const mockOptions: MockBankIdOptions = { store };
 export const mock: MockBankId = createMockBankId(mockOptions);
 export const sameMarker: typeof fakeMarker = mockMarker;

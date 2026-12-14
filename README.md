@@ -702,13 +702,21 @@ import { createBankIdClient } from "bankid";
 export const bankidViaProxy = createBankIdClient({
   baseUrl: "https://bankid-proxy.example/bankid",
 });
+
+// Plain http to a service name on a container network only your services share.
+export const bankidViaSidecar = createBankIdClient({
+  baseUrl: "http://bankid-proxy:8080/bankid",
+  allowInsecureHttp: true,
+});
 ```
 
 - The client adds `/rp/v6.0/` and the endpoint, so `auth` goes to `https://bankid-proxy.example/bankid/rp/v6.0/auth`. A trailing slash makes no difference. Leave `/rp/v6.0` out: a `baseUrl` whose path already has an API version throws, so the version is never added twice.
 - `baseUrl` is an `http:` or `https:` URL, as a string or a `URL`, without a user name, password, query or fragment, not even an empty `@`, `?` or `#`, and without spaces, control characters or backslashes. A bad one throws a `TypeError` when you create the client, and the message does not repeat the URL.
-- `timeoutMs` is the only other option. `environment`, `credentials`, `ca` and `transport` cannot be combined with `baseUrl`: TypeScript refuses them, and so does the client at runtime.
+- `timeoutMs` and `allowInsecureHttp` are the only other options. `environment`, `credentials`, `ca` and `transport` cannot be combined with `baseUrl`: TypeScript refuses them, and so does the client at runtime. `allowInsecureHttp` is refused without `baseUrl`.
 - The client sends no certificate and no credentials, and never calls BankID itself, not even when your server fails. Your server holds your relying-party certificate, so let only your own services reach it.
-- Over `https:`, Node.js must trust the server's certificate, through a public CA or `NODE_EXTRA_CA_CERTS`. `NODE_TLS_REJECT_UNAUTHORIZED=0` does not turn the check off. `http:` sends personal numbers in plain text, so use it only where nobody else can listen, such as on loopback or a container network only your services share.
+- Over `https:`, Node.js must trust the server's certificate, through a public CA or `NODE_EXTRA_CA_CERTS`. `NODE_TLS_REJECT_UNAUTHORIZED=0` does not turn the check off.
+- `http:` sends personal numbers in plain text. It is taken for a loopback host: `localhost`, any `127.x.x.x` address or `[::1]`. Any other host, including a private address or a service name on a container network, needs `allowInsecureHttp: true`, and you should set it only where nobody else can listen. `allowInsecureHttp` has no effect on `https:`.
+- A value typed `BankIdClientOptions | BankIdEndpointOptions`, such as from a config that picks one or the other, can be passed as it is. `Parameters<typeof createBankIdClient>[0]` is still `BankIdClientOptions`.
 - Redirects are not followed. A `3xx` response fails as a `BankIdApiError` with that status.
 - Everything else is as with BankID: the checks before sending, the timeout, aborting, and the errors.
 

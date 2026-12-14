@@ -93,6 +93,7 @@ export interface BankIdCredentialOptions extends CommonOptions {
   ca?: CertificateInput | readonly CertificateInput[];
   transport?: never;
   baseUrl?: never;
+  allowInsecureHttp?: never;
 }
 
 /** Options for a custom transport, such as a fake or a proxy. */
@@ -102,6 +103,7 @@ export interface BankIdTransportOptions extends CommonOptions {
   credentials?: never;
   ca?: never;
   baseUrl?: never;
+  allowInsecureHttp?: never;
 }
 
 /** Options for {@link createBankIdClient}. */
@@ -122,10 +124,17 @@ export interface BankIdEndpointOptions {
    * `"https://bankid-proxy.example/bankid"` gets `auth` requests at
    * `https://bankid-proxy.example/bankid/rp/v6.0/auth`. Over `https:` the
    * server's certificate must be trusted by Node.js. `http:` sends personal
-   * numbers in plain text; use it only on a network you trust, such as
-   * loopback.
+   * numbers in plain text, so it is taken only for a loopback host
+   * (`localhost`, `127.x.x.x` or `[::1]`) unless `allowInsecureHttp` is
+   * `true`.
    */
   baseUrl: string | URL;
+  /**
+   * Allows an `http:` base URL whose host is not loopback, such as a service
+   * name on a container network. Set it only where nobody else can listen.
+   * It has no effect on an `https:` base URL. Default `false`.
+   */
+  allowInsecureHttp?: boolean;
   /**
    * How long one request may take before it fails with a
    * {@link BankIdTransportError} whose reason is `timeout`, in whole
@@ -488,12 +497,21 @@ const transportFor = (
       throw new TypeError(
         `createBankIdClient: baseUrl cannot be combined with ${mixed}`,
       );
-    const api = apiRootFor(options.baseUrl);
+    const { allowInsecureHttp = false } = options;
+    if (typeof allowInsecureHttp !== "boolean")
+      throw new TypeError(
+        "createBankIdClient: allowInsecureHttp must be true or false",
+      );
+    const api = apiRootFor(options.baseUrl, { allowInsecureHttp });
     if ("problem" in api)
       throw new TypeError(`createBankIdClient: baseUrl ${api.problem}`);
     checkTimeout(options.timeoutMs);
     return createTransportForUrl({ baseUrl: api.root });
   }
+  if (options.allowInsecureHttp !== undefined)
+    throw new TypeError(
+      "createBankIdClient: allowInsecureHttp is only used with baseUrl",
+    );
   if (!isEnvironment(options.environment))
     throw new TypeError(
       'createBankIdClient: environment must be "production" or "test"',
@@ -528,6 +546,15 @@ const transportFor = (
 export function createBankIdClient(
   options: BankIdEndpointOptions,
 ): BankIdClient;
+/**
+ * Creates a client from options that may be either kind, such as a config
+ * value typed `BankIdClientOptions | BankIdEndpointOptions`: a server of your
+ * own at `baseUrl`, or BankID itself. Options that mix the two are refused.
+ */
+export function createBankIdClient(
+  options: BankIdEndpointOptions | BankIdClientOptions,
+): BankIdClient;
+// Last, so `Parameters<typeof createBankIdClient>[0]` stays BankIdClientOptions.
 /**
  * Creates a client for BankID's relying-party API. It holds no state besides
  * its configuration and a pool of keep-alive connections.
