@@ -432,9 +432,9 @@ const main = async () => {
       { baseUrl: "http://127.0.0.1/", environment: "test" },
       { baseUrl: "http://127.0.0.1/", credentials: testCredentials },
       { baseUrl: "http://127.0.0.1/", transport: async () => ({}) },
-      { baseUrl: "http://user@127.0.0.1/" },
-      { baseUrl: "http://127.0.0.1/?" },
-      { baseUrl: "http://127.0.0.1/rp/v6.0" },
+      { baseUrl: "http://user@127.0.0.1/", allowInsecureHttp: true },
+      { baseUrl: "http://127.0.0.1/?", allowInsecureHttp: true },
+      { baseUrl: "http://127.0.0.1/rp/v6.0", allowInsecureHttp: true },
     ]) {
       let refused = false;
       try {
