@@ -329,7 +329,7 @@ describe("watch", () => {
     expect(calls).toEqual([0, 2000]);
   });
 
-  it("throws a transport error, which is never retryable", async () => {
+  it("throws a transport error that is not retryable", async () => {
     const client = createBankIdClient({
       environment: "test",
       transport: async () => {

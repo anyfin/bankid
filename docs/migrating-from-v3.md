@@ -328,7 +328,7 @@ The 4.0 `BankIdClient` is an interface for the object `createBankIdClient` retur
 | `error.details` on `BankIdError`  | `error.details` on `BankIdApiError`, an empty string when BankID sends none. Runs of 10 or more digits, such as a personal number, read `[redacted]`. |
 | `error.request` on `RequestError` | Removed, because the request can hold personal data. `BankIdTransportError` has `reason`, `path` and a `cause` that keeps only fields such as `code`. |
 
-Both 4.0 classes add `retryable`, true only for `maintenance`, and `toJSON` for logging. `toJSON` leaves out `BankIdApiError.details`, BankID's free text, and `BankIdTransportError.cause`, so log `details` yourself only where request data may be logged. `BankIdApiError` adds the HTTP `status` and the API `path`. An `errorCode` from BankID that is not an identifier, or that has a run of 10 or more digits, becomes `"unknown"`, so a proxy cannot put a personal number in it.
+Both 4.0 classes add `retryable`, which for an error from BankID is true only for `maintenance`, and `toJSON` for logging. `toJSON` leaves out `BankIdApiError.details`, BankID's free text, and `BankIdTransportError.cause`, so log `details` yourself only where request data may be logged. `BankIdApiError` adds the HTTP `status` and the API `path`. An `errorCode` from BankID that is not an identifier, or that has a run of 10 or more digits, becomes `"unknown"`, so a proxy cannot put a personal number in it.
 
 ## Client methods and properties
 

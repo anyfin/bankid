@@ -597,18 +597,41 @@ describe("createBankIdClient with baseUrl", () => {
     expect(notFound).toMatchObject({ errorCode: "notFound", status: 404 });
   });
 
+  it.each<[number, string]>([
+    [401, "unauthorized"],
+    [403, "unauthorized"],
+    [404, "notFound"],
+    [405, "methodNotAllowed"],
+    [408, "requestTimeout"],
+    [415, "unsupportedMediaType"],
+    [500, "internalError"],
+    [503, "maintenance"],
+  ])(
+    "reads a %i without a body as BankID's %s, as BankID sends it",
+    async (status, errorCode) => {
+      respond = (_req, res) => {
+        res.writeHead(status).end();
+      };
+      const error = await client()
+        .collect("ref")
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(BankIdApiError);
+      expect(error).toMatchObject({
+        errorCode,
+        status,
+        retryable: errorCode === "maintenance",
+      });
+    },
+  );
+
   it.each<[number, string, string]>([
-    [404, "", "text/plain"],
-    [404, "<html>Not Found</html>", "text/html"],
-    [401, "", "text/plain"],
-    [403, "Forbidden", "text/plain"],
-    [500, "{}", "application/json"],
-    [500, '{"message":"upstream failed"}', "application/json"],
-    [500, '{"errorCode":""}', "application/json"],
-    [500, '{"errorCode":503}', "application/json"],
+    [400, "", "text/plain"],
+    [400, "{}", "application/json"],
+    [409, '{"message":"upstream failed"}', "application/json"],
+    [429, '{"errorCode":""}', "application/json"],
+    [501, '{"errorCode":503}', "application/json"],
     [502, "Bad Gateway", "text/plain"],
     [502, '["errorCode"]', "application/json"],
-    [503, "", "text/plain"],
     [504, "<html>Gateway Timeout</html>", "text/html"],
   ])(
     "reports a %i with body %j as the server's own, not BankID's",
@@ -617,19 +640,20 @@ describe("createBankIdClient with baseUrl", () => {
         res.writeHead(status, { "Content-Type": contentType });
         res.end(body);
       };
-      for (const call of [
-        () => client().collect("ref"),
-        () => client().auth({ endUserIp: "192.0.2.1" }),
-      ]) {
+      const gateway = status === 502 || status === 504;
+      for (const [call, retryable] of [
+        [() => client().collect("ref"), gateway],
+        // Never retryable: a start request may have reached BankID.
+        [() => client().auth({ endUserIp: "192.0.2.1" }), false],
+      ] as const) {
         received = [];
         const error = await call().catch((e: unknown) => e);
         expect(error).toBeInstanceOf(BankIdTransportError);
         expect(error).toMatchObject({
           reason: "invalidResponse",
           status,
-          retryable: false,
+          retryable,
         });
-        // Not sent again: a start request may have reached BankID.
         expect(received).toHaveLength(1);
       }
     },
@@ -796,11 +820,41 @@ describe("watch with baseUrl", () => {
         for await (const _ of bankid.watch(orderRef, { intervalMs: 1 }));
       })().catch((e: unknown) => e);
 
-      expect(error).toBeInstanceOf(BankIdTransportError);
-      expect(error).toMatchObject({ reason: "invalidResponse", status });
+      // A 301 or 400 is the server's own, the others BankID's by its spec.
+      expect(error).toMatchObject({ status, retryable: false });
       expect(collects()).toBe(1);
     },
   );
+});
+
+describe("BankIdTransportError.retryable", () => {
+  it("is true only for a collect that got a 502 or 504", () => {
+    const retryable = (
+      init: ConstructorParameters<typeof BankIdTransportError>[0],
+    ): boolean => new BankIdTransportError(init).retryable;
+
+    expect(
+      retryable({ reason: "invalidResponse", path: "/collect", status: 502 }),
+    ).toBe(true);
+    expect(
+      retryable({ reason: "invalidResponse", path: "/collect", status: 504 }),
+    ).toBe(true);
+
+    for (const path of ["/auth", "/sign", "/payment", "/cancel"] as const)
+      expect(retryable({ reason: "invalidResponse", path, status: 502 })).toBe(
+        false,
+      );
+    for (const status of [200, 301, 400, 500, 503, undefined])
+      expect(
+        retryable({
+          reason: "invalidResponse",
+          path: "/collect",
+          ...(status === undefined ? {} : { status }),
+        }),
+      ).toBe(false);
+    for (const reason of ["network", "timeout", "aborted"] as const)
+      expect(retryable({ reason, path: "/collect", status: 502 })).toBe(false);
+  });
 });
 
 describe("error statuses without baseUrl", () => {
