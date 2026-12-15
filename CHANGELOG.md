@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.3.0
+
+### Added
+
+- `createBankIdClient({ baseUrl, timeoutMs?, allowInsecureHttp? })` for a server of your own that answers BankID's relying-party API, such as a proxy that holds the client certificate. The client adds `/rp/v6.0/` and the endpoint to `baseUrl`, whatever its path and trailing slash, and sends the same JSON requests over `http:` or `https:` with no certificate or credentials. Over `https:` it checks the server's certificate against the CAs Node.js trusts. It follows no redirects and never calls BankID itself. A status outside 200 to 299 that BankID's spec does not have, such as a gateway's 502 or 504 or a redirect, is the server's own when it comes without an `errorCode`: it fails as a `BankIdTransportError` with reason `invalidResponse` and the status. `BankIdTransportError.retryable` is true for a collect that got a 502 or 504 this way, so `watch` retries it within `maxConsecutiveRetries`; for every other transport error it is still false. Every `http:` base URL, `localhost` and other loopback addresses included, needs `allowInsecureHttp: true`, and throws a `TypeError` without it. The flag has no effect on `https:`. A `baseUrl` with a user name, password, query or fragment, even an empty one, or with an API version such as `/rp/v6.0` in its path, throws a `TypeError` that does not repeat the URL. The options type is `BankIdEndpointOptions`, in an overload of its own before the existing one, so `Parameters<typeof createBankIdClient>[0]` is still `BankIdClientOptions`. A further overload takes a value typed `BankIdClientOptions | BankIdEndpointOptions`. See [Your own server in front of BankID](README.md#your-own-server-in-front-of-bankid).
+
+### Changed
+
+- `baseUrl` cannot be combined with `environment`, `credentials`, `ca` or `transport`, and `allowInsecureHttp` is only used with `baseUrl`. `BankIdCredentialOptions` and `BankIdTransportOptions` have `baseUrl?: never` and `allowInsecureHttp?: never`, and the client throws a `TypeError` for an object that mixes them, where it used to ignore these unknown keys.
+
 ## 4.2.0
 
 ### Changed

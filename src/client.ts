@@ -6,7 +6,9 @@ import {
   transportErrorWithMessage,
 } from "./errors.ts";
 import {
+  apiRootFor,
   createNodeTransport,
+  createTransportForUrl,
   isCredentials,
   isEnvironment,
   nodeSocketErrorMessage,
@@ -90,6 +92,8 @@ export interface BankIdCredentialOptions extends CommonOptions {
    */
   ca?: CertificateInput | readonly CertificateInput[];
   transport?: never;
+  baseUrl?: never;
+  allowInsecureHttp?: never;
 }
 
 /** Options for a custom transport, such as a fake or a proxy. */
@@ -98,11 +102,50 @@ export interface BankIdTransportOptions extends CommonOptions {
   transport: BankIdTransport;
   credentials?: never;
   ca?: never;
+  baseUrl?: never;
+  allowInsecureHttp?: never;
 }
 
 /** Options for {@link createBankIdClient}. */
 export type BankIdClientOptions =
   BankIdCredentialOptions | BankIdTransportOptions;
+
+/**
+ * Options for a server of your own that answers BankID's relying-party API,
+ * such as a proxy that holds the client certificate and calls BankID. The
+ * client sends no certificate, picks no BankID environment and never calls
+ * BankID itself.
+ */
+export interface BankIdEndpointOptions {
+  /**
+   * The server's base URL, `http:` or `https:`, without a user name,
+   * password, query or fragment. It may have a path, with or without a
+   * trailing slash. The client adds `/rp/v6.0/` and the endpoint, so
+   * `"https://bankid-proxy.example/bankid"` gets `auth` requests at
+   * `https://bankid-proxy.example/bankid/rp/v6.0/auth`. Over `https:` the
+   * server's certificate must be trusted by Node.js. `http:` sends personal
+   * numbers in plain text, so it is taken only when `allowInsecureHttp` is
+   * `true`, whatever the host, `localhost` included.
+   */
+  baseUrl: string | URL;
+  /**
+   * Allows an `http:` base URL, such as `localhost` in a test or a service
+   * name on a container network. Without it, every `http:` base URL is
+   * refused. Set it only where nobody else can listen. It has no effect on
+   * an `https:` base URL. Default `false`.
+   */
+  allowInsecureHttp?: boolean;
+  /**
+   * How long one request may take before it fails with a
+   * {@link BankIdTransportError} whose reason is `timeout`, in whole
+   * milliseconds from 1 to 2147483647. Default 10 000.
+   */
+  timeoutMs?: number;
+  environment?: never;
+  credentials?: never;
+  ca?: never;
+  transport?: never;
+}
 
 /** Per-call options. */
 export interface CallOptions {
@@ -433,17 +476,47 @@ const encodeText = (
   return body;
 };
 
-const validate = (options: BankIdClientOptions): void => {
+const checkTimeout = (timeoutMs: unknown): void => {
+  if (timeoutMs !== undefined && !isDelay(timeoutMs))
+    throw new TypeError(
+      "createBankIdClient: timeoutMs must be a whole number from 1 to 2147483647",
+    );
+};
+
+/** Checks the options and returns the transport they describe. */
+const transportFor = (
+  options: BankIdEndpointOptions | BankIdClientOptions,
+): BankIdTransport => {
   if (!isObject(options))
     throw new TypeError("createBankIdClient needs an options object");
+  if (options.baseUrl !== undefined) {
+    const mixed = (["environment", "credentials", "ca", "transport"] as const)
+      .filter(name => (options as Record<string, unknown>)[name] !== undefined)
+      .join(", ");
+    if (mixed !== "")
+      throw new TypeError(
+        `createBankIdClient: baseUrl cannot be combined with ${mixed}`,
+      );
+    const { allowInsecureHttp = false } = options;
+    if (typeof allowInsecureHttp !== "boolean")
+      throw new TypeError(
+        "createBankIdClient: allowInsecureHttp must be true or false",
+      );
+    const api = apiRootFor(options.baseUrl, { allowInsecureHttp });
+    if ("problem" in api)
+      throw new TypeError(`createBankIdClient: baseUrl ${api.problem}`);
+    checkTimeout(options.timeoutMs);
+    return createTransportForUrl({ baseUrl: api.root });
+  }
+  if (options.allowInsecureHttp !== undefined)
+    throw new TypeError(
+      "createBankIdClient: allowInsecureHttp is only used with baseUrl",
+    );
   if (!isEnvironment(options.environment))
     throw new TypeError(
       'createBankIdClient: environment must be "production" or "test"',
     );
-  if (options.timeoutMs !== undefined && !isDelay(options.timeoutMs))
-    throw new TypeError(
-      "createBankIdClient: timeoutMs must be a whole number from 1 to 2147483647",
-    );
+  checkTimeout(options.timeoutMs);
   if (options.transport !== undefined) {
     if (typeof options.transport !== "function")
       throw new TypeError("createBankIdClient: transport must be a function");
@@ -451,30 +524,49 @@ const validate = (options: BankIdClientOptions): void => {
       throw new TypeError(
         "createBankIdClient: credentials and ca are not used with a custom transport",
       );
-    return;
+    return options.transport;
   }
   if (!isCredentials(options.credentials))
     throw new TypeError(
       "createBankIdClient: credentials must be { pfx, passphrase } or { cert, key, passphrase? }, as strings or bytes",
     );
+  return createNodeTransport({
+    environment: options.environment,
+    credentials: options.credentials,
+    ...(options.ca === undefined ? {} : { ca: options.ca }),
+  });
 };
 
+/**
+ * Creates a client for a server of your own that answers BankID's
+ * relying-party API at `baseUrl`, such as a proxy that holds the client
+ * certificate. The client sends no certificate of its own. It holds no state
+ * besides its configuration and a pool of keep-alive connections.
+ */
+export function createBankIdClient(
+  options: BankIdEndpointOptions,
+): BankIdClient;
+/**
+ * Creates a client from options that may be either kind, such as a config
+ * value typed `BankIdClientOptions | BankIdEndpointOptions`: a server of your
+ * own at `baseUrl`, or BankID itself. Options that mix the two are refused.
+ */
+export function createBankIdClient(
+  options: BankIdEndpointOptions | BankIdClientOptions,
+): BankIdClient;
+// Last, so `Parameters<typeof createBankIdClient>[0]` stays BankIdClientOptions.
 /**
  * Creates a client for BankID's relying-party API. It holds no state besides
  * its configuration and a pool of keep-alive connections.
  */
-export const createBankIdClient = (
-  options: BankIdClientOptions,
-): BankIdClient => {
-  validate(options);
+export function createBankIdClient(options: BankIdClientOptions): BankIdClient;
+export function createBankIdClient(
+  options: BankIdEndpointOptions | BankIdClientOptions,
+): BankIdClient {
+  const transport = transportFor(options);
+  // A server of your own answers some error statuses by itself.
+  const ownServer = options.baseUrl !== undefined;
   const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
-  const transport =
-    options.transport ??
-    createNodeTransport({
-      environment: options.environment,
-      credentials: options.credentials,
-      ...(options.ca === undefined ? {} : { ca: options.ca }),
-    });
   const call = async (
     path: BankIdPath,
     body: Record<string, unknown>,
@@ -537,6 +629,20 @@ export const createBankIdClient = (
       return parsed;
     }
     const errorBody = isObject(parsed) ? parsed : {};
+    // BankID never answers a status outside its spec, so one without an error
+    // code is the server's own, such as a gateway's 502 or a redirect. The
+    // statuses in the spec keep BankID's meaning: BankID sends them without a
+    // body, and a server in front may pass them on.
+    if (
+      ownServer &&
+      !isText(errorBody.errorCode) &&
+      errorCodeByStatus[status] === undefined
+    )
+      throw new BankIdTransportError({
+        reason: "invalidResponse",
+        path,
+        status,
+      });
     throw new BankIdApiError({
       errorCode: !isText(errorBody.errorCode)
         ? (errorCodeByStatus[status] ?? "unknown")
@@ -691,4 +797,4 @@ export const createBankIdClient = (
     },
     watch,
   };
-};
+}

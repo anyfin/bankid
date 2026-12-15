@@ -107,7 +107,9 @@ export class BankIdApiError extends Error {
  *   100 to 599, or BankID answered with a success status but a body that is
  *   not a JSON object with the fields BankID's spec requires for the
  *   endpoint, such as a collect response whose `status` is not `pending`,
- *   `complete` or `failed`.
+ *   `complete` or `failed`. With `baseUrl`, also a status outside 200 to 299
+ *   that BankID's spec does not have, without an error code: the server in
+ *   front answered it by itself, such as a gateway's 502 or a redirect.
  */
 export type BankIdTransportErrorReason =
   "timeout" | "aborted" | "network" | "invalidResponse";
@@ -283,9 +285,19 @@ export class BankIdTransportError extends Error {
     this.status = init.status;
   }
 
-  /** Always `false`: BankID allows silent retries only for `maintenance`. */
+  /**
+   * Whether to try the same request again without telling the user. True only
+   * for a collect that got a 502 or 504 as an `invalidResponse`, which is the
+   * gateway error of a server of your own in front of BankID: collecting
+   * again is safe. A start request may have reached BankID, so it is never
+   * retryable.
+   */
   get retryable(): boolean {
-    return false;
+    return (
+      this.reason === "invalidResponse" &&
+      this.path === "/collect" &&
+      (this.status === 502 || this.status === 504)
+    );
   }
 
   /** The error's fields as plain JSON, for logging. */

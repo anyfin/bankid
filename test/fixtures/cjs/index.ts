@@ -7,6 +7,9 @@ import {
   describe,
   qrCode,
   verifyReturn,
+  type BankIdClient,
+  type BankIdClientOptions,
+  type BankIdEndpointOptions,
   type BankIdOtherClient,
   type BankIdPaymentClient,
   type BankIdPhoneClient,
@@ -336,3 +339,68 @@ fake.complete("ref", { name: "No Number" });
 fake.complete("ref", user, { signature: "PHJlYWwvPg==" });
 // @ts-expect-error the store must have get, set and delete
 createFakeBankId({ store: { get: async () => undefined } });
+
+// A server of your own at baseUrl, as its own overload.
+const endpointOptions: BankIdEndpointOptions = {
+  baseUrl: "https://bankid-proxy.example/bankid",
+};
+export const viaEndpoint: BankIdClient = createBankIdClient(endpointOptions);
+export const viaEndpointUrl = createBankIdClient({
+  baseUrl: new URL("http://127.0.0.1:8080/"),
+  allowInsecureHttp: true,
+  timeoutMs: 5000,
+});
+const url = "https://example.com";
+// @ts-expect-error no environment with a baseUrl
+createBankIdClient({ baseUrl: url, environment: "test" });
+// @ts-expect-error no credentials with a baseUrl
+createBankIdClient({ baseUrl: url, credentials: testCredentials });
+// @ts-expect-error no ca with a baseUrl
+createBankIdClient({ baseUrl: url, ca: "pem" });
+// @ts-expect-error no transport with a baseUrl
+createBankIdClient({ baseUrl: url, transport });
+// @ts-expect-error a baseUrl must be a string or URL
+createBankIdClient({ baseUrl: 1 });
+// Parameters reads the last overload, so wrappers typed with it get
+// BankIdClientOptions.
+type LastOptions = Parameters<typeof createBankIdClient>[0];
+export const sameOptions: [LastOptions, BankIdClientOptions] extends [
+  BankIdClientOptions,
+  LastOptions,
+]
+  ? true
+  : false = true;
+export const wrapper = (
+  options: Parameters<typeof createBankIdClient>[0],
+): BankIdClient => createBankIdClient(options);
+export const typedWrapper = (options: BankIdClientOptions): BankIdClient =>
+  createBankIdClient(options);
+// @ts-expect-error a wrapper typed with BankIdClientOptions takes no baseUrl
+typedWrapper(endpointOptions);
+// Options typed as either kind, such as a config value.
+type EitherOptions = BankIdClientOptions | BankIdEndpointOptions;
+export const fromConfig = (config: { bankid: EitherOptions }): BankIdClient =>
+  createBankIdClient(config.bankid);
+export const either: EitherOptions[] = [
+  endpointOptions,
+  { environment: "test", transport },
+];
+export const eitherWrapper = (options: EitherOptions): BankIdClient =>
+  createBankIdClient(options);
+export const mixedFromConfig = (options: EitherOptions) =>
+  // @ts-expect-error options that mix the two kinds are refused
+  createBankIdClient({ ...options, baseUrl: url, environment: "test" });
+// Plain http to any host, localhost included, needs allowInsecureHttp. Only
+// the runtime check refuses it without, since a URL's type has no scheme.
+export const viaServiceName = createBankIdClient({
+  baseUrl: "http://bankid-proxy:8080/",
+  allowInsecureHttp: true,
+});
+export const viaLocalhost = createBankIdClient({
+  baseUrl: "http://localhost:8080/",
+  allowInsecureHttp: true,
+});
+// @ts-expect-error allowInsecureHttp is only for a baseUrl
+createBankIdClient({ environment: "test", transport, allowInsecureHttp: true });
+// @ts-expect-error allowInsecureHttp is true or false
+createBankIdClient({ baseUrl: url, allowInsecureHttp: "yes" });

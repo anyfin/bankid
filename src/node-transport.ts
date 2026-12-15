@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
-import { request as httpsRequest, Agent } from "node:https";
+import { request as httpRequest, Agent as HttpAgent } from "node:http";
+import { request as httpsRequest, Agent as HttpsAgent } from "node:https";
 import { createSecureContext, type SecureContext } from "node:tls";
 import { causeMessage } from "./errors.ts";
 import { productionRootCa, testRootCa } from "./root-ca.ts";
@@ -98,6 +99,11 @@ const looksLikePkcs12 = (bytes: Uint8Array): boolean => {
   );
 };
 
+const caList = (
+  ca: CertificateInput | readonly CertificateInput[],
+): (string | Buffer)[] =>
+  ((Array.isArray(ca) ? ca : [ca]) as readonly CertificateInput[]).map(pem);
+
 const decodePfx = (pfx: string): Buffer => {
   if (!isPlausibleBase64(pfx)) throw new TypeError(`${pfxStringHelp}.`);
   return Buffer.from(pfx, "base64");
@@ -107,7 +113,6 @@ const secureContextFor = (
   credentials: BankIdCredentials,
   ca: CertificateInput | readonly CertificateInput[],
 ): SecureContext => {
-  const cas = (Array.isArray(ca) ? ca : [ca]) as readonly CertificateInput[];
   const keyMaterial =
     credentials.pfx !== undefined
       ? {
@@ -127,7 +132,7 @@ const secureContextFor = (
   try {
     return createSecureContext({
       ...keyMaterial,
-      ca: cas.map(pem),
+      ca: caList(ca),
       minVersion: "TLSv1.2",
     });
   } catch (error) {
@@ -233,22 +238,105 @@ export const createNodeTransport = (
   });
 };
 
+// The API path and version the client speaks, below a base URL.
+const apiPath = "rp/v6.0/";
+
 /**
- * The built-in transport for any base URL, which tests point at a local
- * server. Each request is a POST with a JSON body. It honours the request's
- * abort signal; the client sets that signal's timeout.
+ * The API root for a `baseUrl` option, the base URL followed by `/rp/v6.0/`,
+ * or what is wrong with it. The problem never contains the URL, which can
+ * hold a secret.
  */
-export const createTransportForUrl = (options: {
-  baseUrl: string;
-  credentials: BankIdCredentials;
-  ca: CertificateInput | readonly CertificateInput[];
-}): BankIdTransport => {
-  const agent = new Agent({
-    keepAlive: true,
-    secureContext: secureContextFor(options.credentials, options.ca),
-    // Explicit, so NODE_TLS_REJECT_UNAUTHORIZED=0 cannot turn verification off.
-    rejectUnauthorized: true,
-  });
+export const apiRootFor = (
+  value: unknown,
+  { allowInsecureHttp = false }: { allowInsecureHttp?: boolean } = {},
+): { root: string } | { problem: string } => {
+  const text = value instanceof URL ? value.href : value;
+  const notHttp = { problem: "must be an http: or https: URL" };
+  if (typeof text !== "string") return notHttp;
+  // The URL parser drops tabs and line breaks, trims spaces and control
+  // characters and reads a backslash as a slash, so the URL it returns could
+  // differ from the text checked below.
+  if (
+    Array.from(text).some(
+      char => char <= " " || char === "\u007f" || char === "\\",
+    )
+  )
+    return {
+      problem: "must not contain spaces, control characters or backslashes",
+    };
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return notHttp;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return notHttp;
+  // Checked in the text, since the parser drops an empty `@`, `?` or `#`
+  // from the URL's fields.
+  const authority = /^https?:\/\/([^/?#]*)/i.exec(text)?.[1];
+  if (authority === undefined)
+    return { problem: 'must start with "http://" or "https://"' };
+  if (authority.includes("@") || url.username !== "" || url.password !== "")
+    return { problem: "must not contain a user name or password" };
+  // The parser skips extra slashes, so "https:///host" would reach a host
+  // that the text above never checked.
+  if (authority === "") return { problem: 'must have a host right after "//"' };
+  if (text.includes("?")) return { problem: "must not have a query" };
+  if (text.includes("#")) return { problem: "must not have a fragment" };
+  if (url.protocol === "http:" && !allowInsecureHttp)
+    return { problem: "must be https: unless allowInsecureHttp is true" };
+  const prefix = url.pathname.replace(/\/+$/, "");
+  let decoded = prefix;
+  try {
+    decoded = decodeURIComponent(prefix);
+  } catch {
+    // Not valid percent-encoding: check the path as it is.
+  }
+  if (/(?:^|\/)rp\/v[0-9]+(?:\.[0-9]+)*(?:\/|$)/i.test(decoded))
+    return {
+      problem:
+        'must not contain an API version such as "/rp/v6.0", which the client adds itself',
+    };
+  return { root: `${url.origin}${prefix}/${apiPath}` };
+};
+
+/**
+ * The built-in transport for any base URL. Each request is a POST with a JSON
+ * body to the request's path below `baseUrl`, which must end in `/`. It
+ * honours the request's abort signal; the client sets that signal's timeout.
+ *
+ * Over https it verifies the server's certificate, against `ca` when given
+ * and Node's trusted CAs otherwise, and presents `credentials` as its client
+ * certificate when given. Over http it sends the request in plain text.
+ * Redirects are not followed.
+ */
+export const createTransportForUrl = (
+  options: { baseUrl: string } & (
+    | {
+        credentials: BankIdCredentials;
+        ca: CertificateInput | readonly CertificateInput[];
+      }
+    | {
+        credentials?: undefined;
+        ca?: CertificateInput | readonly CertificateInput[];
+      }
+  ),
+): BankIdTransport => {
+  const secure = new URL(options.baseUrl).protocol === "https:";
+  const send = secure ? httpsRequest : httpRequest;
+  const agent = !secure
+    ? new HttpAgent({ keepAlive: true })
+    : new HttpsAgent({
+        keepAlive: true,
+        ...(options.credentials !== undefined
+          ? { secureContext: secureContextFor(options.credentials, options.ca) }
+          : {
+              minVersion: "TLSv1.2" as const,
+              ...(options.ca === undefined ? {} : { ca: caList(options.ca) }),
+            }),
+        // Explicit, so NODE_TLS_REJECT_UNAUTHORIZED=0 cannot turn verification off.
+        rejectUnauthorized: true,
+      });
 
   return ({ method, path, body, signal }) =>
     new Promise((resolve, reject) => {
@@ -273,7 +361,7 @@ export const createTransportForUrl = (options: {
         reject(new TypeError("The request body could not be written as JSON"));
         return;
       }
-      const req = httpsRequest(
+      const req = send(
         new URL(path.slice(1), options.baseUrl),
         {
           method,

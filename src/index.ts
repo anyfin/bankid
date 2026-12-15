@@ -3,6 +3,7 @@ export {
   type BankIdClient,
   type BankIdClientOptions,
   type BankIdCredentialOptions,
+  type BankIdEndpointOptions,
   type BankIdOtherClient,
   type BankIdPaymentClient,
   type BankIdPhoneClient,
