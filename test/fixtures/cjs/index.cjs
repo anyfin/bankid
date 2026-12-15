@@ -15,9 +15,7 @@ const { describe: describeInBrowser, startUrl } = require("bankid/client");
 const {
   createFakeBankId,
   createMemoryStore,
-  createMockBankId,
   fakeMarker,
-  mockMarker,
   testCredentials,
 } = require("bankid/testing");
 
@@ -254,19 +252,17 @@ const main = async () => {
     transport: request => builtIn(request),
   });
   // baseUrl: every endpoint through a plain HTTP server on 127.0.0.1 that
-  // answers from a mock below a path prefix, with no certificate and no
+  // answers from a fake below a path prefix, with no certificate and no
   // environment. Plain http needs allowInsecureHttp, loopback included.
   {
-    if (createMockBankId !== createFakeBankId || mockMarker !== fakeMarker)
-      fail("the mock names are not the fake's");
-    const mock = createMockBankId();
+    const fakeBehindServer = createFakeBankId();
     const urls = [];
     const server = createServer((req, res) => {
       const chunks = [];
       req.on("data", chunk => chunks.push(chunk));
       req.on("end", async () => {
         urls.push(`${req.method} ${req.url} ${req.headers["content-type"]}`);
-        const response = await mock.transport({
+        const response = await fakeBehindServer.transport({
           method: "POST",
           path: req.url.replace(/^\/prefix\/rp\/v6\.0/, ""),
           body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
@@ -303,13 +299,13 @@ const main = async () => {
       };
       const personalNumber = "190010101010";
       const auth = await viaUrl.auth({ endUserIp: "192.0.2.1" });
-      await mock.complete(auth.orderRef, { personalNumber });
+      await fakeBehindServer.complete(auth.orderRef, { personalNumber });
       const done = await viaUrl.collect(auth.orderRef);
       if (
         done.status !== "complete" ||
         !Buffer.from(done.completionData.signature, "base64")
           .toString("utf8")
-          .includes(mockMarker)
+          .includes(fakeMarker)
       )
         fail("unexpected collect through baseUrl");
       // Each order is cancelled before the next, with the same personal number.

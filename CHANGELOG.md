@@ -5,7 +5,6 @@
 ### Added
 
 - `createBankIdClient({ baseUrl, timeoutMs?, allowInsecureHttp? })` for a server of your own that answers BankID's relying-party API, such as a proxy that holds the client certificate. The client adds `/rp/v6.0/` and the endpoint to `baseUrl`, whatever its path and trailing slash, and sends the same JSON requests over `http:` or `https:` with no certificate or credentials. Over `https:` it checks the server's certificate against the CAs Node.js trusts. It follows no redirects and never calls BankID itself. Every `http:` base URL, `localhost` and other loopback addresses included, needs `allowInsecureHttp: true`, and throws a `TypeError` without it. The flag has no effect on `https:`. A `baseUrl` with a user name, password, query or fragment, even an empty one, or with an API version such as `/rp/v6.0` in its path, throws a `TypeError` that does not repeat the URL. The options type is `BankIdEndpointOptions`, in an overload of its own before the existing one, so `Parameters<typeof createBankIdClient>[0]` is still `BankIdClientOptions`. A further overload takes a value typed `BankIdClientOptions | BankIdEndpointOptions`. See [Your own server in front of BankID](README.md#your-own-server-in-front-of-bankid).
-- `createMockBankId`, `mockMarker`, `MockBankId` and `MockBankIdOptions` in `bankid/testing`: other names for `createFakeBankId`, `fakeMarker`, `FakeBankId` and `FakeBankIdOptions`. The marker's text is unchanged.
 
 ### Changed
 

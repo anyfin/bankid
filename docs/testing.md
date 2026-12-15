@@ -9,8 +9,6 @@ You can test a BankID integration two ways:
 
 `createFakeBankId()` returns a `transport` for `createBankIdClient` and controls to move orders along. Your code under test uses a normal client and does not know it is talking to a fake.
 
-`createMockBankId` is the same function under another name, and `mockMarker` the same text as `fakeMarker`, with the types `MockBankId` and `MockBankIdOptions`. Use whichever names your tests already use.
-
 ```ts
 import assert from "node:assert/strict";
 import { test } from "node:test";

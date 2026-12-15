@@ -46,16 +46,12 @@ import {
 import {
   createFakeBankId,
   createMemoryStore,
-  createMockBankId,
   fakeMarker,
-  mockMarker,
   testCredentials,
   type FakeBankId,
   type FakeBankIdStore,
   type FakeUser,
   type JsonValue,
-  type MockBankId,
-  type MockBankIdOptions,
 } from "bankid/testing";
 
 const transport: BankIdTransport = async ({ path, body, signal }) => {
@@ -408,6 +404,3 @@ export const viaLocalhost = createBankIdClient({
 createBankIdClient({ environment: "test", transport, allowInsecureHttp: true });
 // @ts-expect-error allowInsecureHttp is true or false
 createBankIdClient({ baseUrl: url, allowInsecureHttp: "yes" });
-const mockOptions: MockBankIdOptions = { store };
-export const mock: MockBankId = createMockBankId(mockOptions);
-export const sameMarker: typeof fakeMarker = mockMarker;

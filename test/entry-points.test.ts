@@ -29,13 +29,9 @@ describe("entry points", () => {
     expect(Object.keys(testing).sort()).toEqual([
       "createFakeBankId",
       "createMemoryStore",
-      "createMockBankId",
       "fakeMarker",
-      "mockMarker",
       "testCredentials",
     ]);
-    expect(testing.createMockBankId).toBe(testing.createFakeBankId);
-    expect(testing.mockMarker).toBe(testing.fakeMarker);
   });
 
   it("keeps the test certificate out of the server and client entry points", () => {

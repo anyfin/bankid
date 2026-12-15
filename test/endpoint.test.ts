@@ -41,13 +41,8 @@ import {
 import { apiRootFor, createTransportForUrl } from "../src/node-transport.ts";
 import {
   createFakeBankId,
-  createMockBankId,
-  fakeMarker,
-  mockMarker,
   testCredentials,
   type FakeBankId,
-  type MockBankId,
-  type MockBankIdOptions,
 } from "../src/testing/index.ts";
 import { createTlsFixtures, type TlsFixtures } from "./tls-fixtures.ts";
 
@@ -70,19 +65,19 @@ let server: HttpServer;
 let origin: string;
 let received: Received[] = [];
 let respond: Respond | undefined;
-let mock: MockBankId;
+let fake: FakeBankId;
 
 const prefix = "/bankid";
 const apiRoot = `${prefix}/rp/v6.0/`;
 
-/** Answers as BankID would, from a mock behind `/bankid/rp/v6.0/`. */
-const answerFromMock: Respond = async (req, res, body) => {
+/** Answers as BankID would, from a fake behind `/bankid/rp/v6.0/`. */
+const answerFromFake: Respond = async (req, res, body) => {
   const url = req.url ?? "";
   if (!url.startsWith(apiRoot)) {
     res.writeHead(404).end();
     return;
   }
-  const response = await mock.transport({
+  const response = await fake.transport({
     method: "POST",
     path: `/${url.slice(apiRoot.length)}` as never,
     body: JSON.parse(body) as Record<string, unknown>,
@@ -108,7 +103,7 @@ beforeAll(async () => {
         headers: req.headers,
         body,
       });
-      void (respond ?? answerFromMock)(req, res, body);
+      void (respond ?? answerFromFake)(req, res, body);
     });
   });
   server.listen(0, "127.0.0.1");
@@ -125,9 +120,9 @@ afterAll(async () => {
 afterEach(() => {
   received = [];
   respond = undefined;
-  mock = createMockBankId();
+  fake = createFakeBankId();
 });
-mock = createMockBankId();
+fake = createFakeBankId();
 
 // The test server speaks plain http, which needs allowInsecureHttp.
 const client = (options: Partial<BankIdEndpointOptions> = {}): BankIdClient =>
@@ -151,7 +146,7 @@ describe("createBankIdClient with baseUrl", () => {
   it("calls every endpoint below the base URL over HTTP", async () => {
     const bankid = client();
     const auth = await bankid.auth({ endUserIp: "192.0.2.1" });
-    await mock.complete(auth.orderRef, { personalNumber: "190010101010" });
+    await fake.complete(auth.orderRef, { personalNumber: "190010101010" });
     const collected = await bankid.collect(auth.orderRef);
     expect(collected).toMatchObject({
       orderRef: auth.orderRef,
@@ -891,17 +886,5 @@ describe("the endpoint types", () => {
     const wrap = (options: BankIdClientOptions) => createBankIdClient(options);
     expectTypeOf(wrap).returns.toEqualTypeOf<BankIdClient>();
     expectTypeOf<BankIdEndpointOptions>().not.toMatchTypeOf<BankIdClientOptions>();
-  });
-});
-
-describe("the mock names in bankid/testing", () => {
-  it("are the fake's function and marker under other names", () => {
-    expect(createMockBankId).toBe(createFakeBankId);
-    expect(mockMarker).toBe(fakeMarker);
-    expect(mockMarker).toBe("urn:bankid:testing:fake");
-    expectTypeOf<MockBankId>().toEqualTypeOf<FakeBankId>();
-    expectTypeOf<MockBankIdOptions>().toEqualTypeOf<
-      Parameters<typeof createFakeBankId>[0] & {}
-    >();
   });
 });
