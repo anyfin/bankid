@@ -71,6 +71,17 @@ const isRetryable = (error: unknown): boolean =>
   (error instanceof BankIdApiError || error instanceof BankIdTransportError) &&
   error.retryable;
 
+// What a server in front of BankID answers by itself while BankID, or the way
+// to it, is briefly unavailable.
+const gatewayStatuses: ReadonlySet<number> = new Set([502, 503, 504]);
+
+/** A collect that a server of your own answered with a gateway status. */
+const isGatewayFailure = (error: unknown): boolean =>
+  error instanceof BankIdTransportError &&
+  error.reason === "invalidResponse" &&
+  error.status !== undefined &&
+  gatewayStatuses.has(error.status);
+
 interface CommonOptions {
   /** `"production"` or `"test"`. There is no default. */
   environment: BankIdEnvironment;
@@ -163,10 +174,11 @@ export interface WatchOptions {
    */
   intervalMs?: number;
   /**
-   * How many retryable errors in a row to retry before throwing the last one.
-   * The count starts again after any successful collect. A whole number from
-   * 0 to 100; default 5, and 0 throws the first. BankID's user message for
-   * `maintenance` that keeps failing is RFA5.
+   * How many errors in a row to retry before throwing the last one: those
+   * whose `retryable` is true and, with `baseUrl`, a 502, 503 or 504 of your
+   * own server. The count starts again after any successful collect. A whole
+   * number from 0 to 100; default 5, and 0 throws the first. BankID's user
+   * message for `maintenance` that keeps failing is RFA5.
    */
   maxConsecutiveRetries?: number;
 }
@@ -294,8 +306,9 @@ export interface BankIdClient {
    * after a `complete` or `failed` result, or when `signal` aborts. Errors
    * whose `retryable` is true are retried at the same interval without being
    * yielded, up to `maxConsecutiveRetries` (5) in a row, after which the last
-   * one is thrown; any other error is thrown at once. Leaving the loop early
-   * stops it too.
+   * one is thrown; any other error is thrown at once. With `baseUrl`, a
+   * collect that your server answered with a 502, 503 or 504 and no BankID
+   * error is retried the same way. Leaving the loop early stops it too.
    *
    * It holds the order in this process only, so it does not suit several
    * instances sharing an order; call {@link BankIdClient.collect} there.
@@ -564,6 +577,8 @@ export function createBankIdClient(
   options: BankIdEndpointOptions | BankIdClientOptions,
 ): BankIdClient {
   const transport = transportFor(options);
+  // A server of your own answers some error statuses by itself.
+  const ownServer = options.baseUrl !== undefined;
   const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
   const call = async (
     path: BankIdPath,
@@ -627,6 +642,15 @@ export function createBankIdClient(
       return parsed;
     }
     const errorBody = isObject(parsed) ? parsed : {};
+    // BankID's errors carry an error code. Without one, the status is the
+    // server's own, such as a gateway's 502 or a 404 for a route it lacks,
+    // and must not read as BankID's `notFound` or `maintenance`.
+    if (ownServer && !isText(errorBody.errorCode))
+      throw new BankIdTransportError({
+        reason: "invalidResponse",
+        path,
+        status,
+      });
     throw new BankIdApiError({
       errorCode: !isText(errorBody.errorCode)
         ? (errorCodeByStatus[status] ?? "unknown")
@@ -675,7 +699,10 @@ export function createBankIdClient(
         result = await collect(orderRef, signal ? { signal } : {});
       } catch (error) {
         if (signal?.aborted) return;
-        if (isRetryable(error) && retries < maxConsecutiveRetries) {
+        if (
+          (isRetryable(error) || isGatewayFailure(error)) &&
+          retries < maxConsecutiveRetries
+        ) {
           retries += 1;
           continue;
         }

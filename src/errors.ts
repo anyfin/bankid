@@ -107,7 +107,9 @@ export class BankIdApiError extends Error {
  *   100 to 599, or BankID answered with a success status but a body that is
  *   not a JSON object with the fields BankID's spec requires for the
  *   endpoint, such as a collect response whose `status` is not `pending`,
- *   `complete` or `failed`.
+ *   `complete` or `failed`. With `baseUrl`, also an error status without
+ *   BankID's error code, which the server in front answered by itself, such
+ *   as a gateway's 502 or a 404 for a route it lacks.
  */
 export type BankIdTransportErrorReason =
   "timeout" | "aborted" | "network" | "invalidResponse";

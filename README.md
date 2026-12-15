@@ -359,7 +359,7 @@ BankID returns a final status once. After that, and once an order is too old, co
 
 ### In a single process: `watch`
 
-`watch` collects until the order is final and yields each result. It makes the first call at once, then one every 2 seconds, counted from the end of the previous call. Errors whose `retryable` is true are retried quietly, up to `maxConsecutiveRetries` (default 5, at most 100) in a row; then the last one is thrown, and you show RFA5. The count starts again after each successful collect. Any other error is thrown at once.
+`watch` collects until the order is final and yields each result. It makes the first call at once, then one every 2 seconds, counted from the end of the previous call. Errors whose `retryable` is true are retried quietly, up to `maxConsecutiveRetries` (default 5, at most 100) in a row; then the last one is thrown, and you show RFA5. The count starts again after each successful collect. Any other error is thrown at once. With [`baseUrl`](#your-own-server-in-front-of-bankid), a collect that your server answered with a 502, 503 or 504 of its own is retried the same way.
 
 ```ts
 import { bankid } from "./bankid.js";
@@ -516,7 +516,7 @@ The client throws two error classes. Neither holds the request body or your cred
 | `BankIdApiError`       | BankID answered with an error status | `errorCode`, `details`, `status`, `path`, `retryable`                                                 |
 | `BankIdTransportError` | No usable response                   | `reason` (`timeout`, `aborted`, `network`, `invalidResponse`), `path`, `status`, `retryable`, `cause` |
 
-`invalidResponse` means a response whose HTTP status is not a whole number from 100 to 599, or BankID, or something in between such as a proxy, answered with a success status but a body without the fields BankID's spec requires for the endpoint: the start tokens of an order, or a collect `status` of `pending`, `complete` or `failed`, with `completionData` for `complete`. A `hintCode`, which the spec does not require, must be a string when present, and so must the known fields of `completionData`, such as `signature`; `user.personalNumber` must be 12 digits. A collect result for another `orderRef` than the one asked for is `invalidResponse` too. Unknown hint codes, risk levels and fields BankID adds later pass through. `status` is the HTTP status of an `invalidResponse` when it was a valid status code, and undefined otherwise.
+`invalidResponse` means a response whose HTTP status is not a whole number from 100 to 599, or BankID, or something in between such as a proxy, answered with a success status but a body without the fields BankID's spec requires for the endpoint: the start tokens of an order, or a collect `status` of `pending`, `complete` or `failed`, with `completionData` for `complete`. A `hintCode`, which the spec does not require, must be a string when present, and so must the known fields of `completionData`, such as `signature`; `user.personalNumber` must be 12 digits. A collect result for another `orderRef` than the one asked for is `invalidResponse` too. So is, with [`baseUrl`](#your-own-server-in-front-of-bankid), an error status without BankID's error code. Unknown hint codes, risk levels and fields BankID adds later pass through. `status` is the HTTP status of an `invalidResponse` when it was a valid status code, and undefined otherwise.
 
 What they contain, so you can decide what to log:
 
@@ -718,7 +718,9 @@ export const bankidViaSidecar = createBankIdClient({
 - Over `https:`, Node.js must trust the server's certificate, through a public CA or `NODE_EXTRA_CA_CERTS`. `NODE_TLS_REJECT_UNAUTHORIZED=0` does not turn the check off.
 - `http:` sends personal numbers in plain text, so every `http:` base URL needs `allowInsecureHttp: true`. No host is an exception: not `localhost`, a `127.x.x.x` address or `[::1]`, a private address or a service name on a container network. Without the flag, or with it `false`, the client throws a `TypeError` when you create it and never falls back to `https:` or the other way round. Set it only where nobody else can listen. `allowInsecureHttp` has no effect on `https:` and never weakens its certificate check.
 - A value typed `BankIdClientOptions | BankIdEndpointOptions`, such as from a config that picks one or the other, can be passed as it is. `Parameters<typeof createBankIdClient>[0]` is still `BankIdClientOptions`.
-- Redirects are not followed. A `3xx` response fails as a `BankIdApiError` with that status.
+- An error response is BankID's only when it is a JSON object with an `errorCode`, as BankID sends them; it then fails as a `BankIdApiError`, as with BankID. Any other response with a status outside 200 to 299 is your server's own, such as a gateway's 502 or 504, a 404 for a route it lacks, or a redirect. It fails as a `BankIdTransportError` with reason `invalidResponse` and that `status`, so a missing route never reads as BankID's `notFound`. Its `retryable` is false.
+- `watch` retries a collect that failed with a 502, 503 or 504 of your server's own, within `maxConsecutiveRetries`, as it retries `maintenance`. Nothing else is retried for you: a start request that got such a status may have reached BankID, so the client never sends it again.
+- Redirects are not followed.
 - Everything else is as with BankID: the checks before sending, the timeout, aborting, and the errors.
 
 ## More

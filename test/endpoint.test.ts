@@ -572,17 +572,68 @@ describe("createBankIdClient with baseUrl", () => {
     });
 
     respond = (_req, res) => {
-      res.writeHead(503).end();
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ errorCode: "maintenance", details: "" }));
     };
     const maintenance = await client()
       .collect("ref")
       .catch((e: unknown) => e);
+    expect(maintenance).toBeInstanceOf(BankIdApiError);
     expect(maintenance).toMatchObject({
       errorCode: "maintenance",
       status: 503,
       retryable: true,
     });
+
+    // The code decides, not the status: a 404 with BankID's code is BankID's.
+    respond = (_req, res) => {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ errorCode: "notFound", details: "" }));
+    };
+    const notFound = await client()
+      .collect("ref")
+      .catch((e: unknown) => e);
+    expect(notFound).toBeInstanceOf(BankIdApiError);
+    expect(notFound).toMatchObject({ errorCode: "notFound", status: 404 });
   });
+
+  it.each<[number, string, string]>([
+    [404, "", "text/plain"],
+    [404, "<html>Not Found</html>", "text/html"],
+    [401, "", "text/plain"],
+    [403, "Forbidden", "text/plain"],
+    [500, "{}", "application/json"],
+    [500, '{"message":"upstream failed"}', "application/json"],
+    [500, '{"errorCode":""}', "application/json"],
+    [500, '{"errorCode":503}', "application/json"],
+    [502, "Bad Gateway", "text/plain"],
+    [502, '["errorCode"]', "application/json"],
+    [503, "", "text/plain"],
+    [504, "<html>Gateway Timeout</html>", "text/html"],
+  ])(
+    "reports a %i with body %j as the server's own, not BankID's",
+    async (status, body, contentType) => {
+      respond = (_req, res) => {
+        res.writeHead(status, { "Content-Type": contentType });
+        res.end(body);
+      };
+      for (const call of [
+        () => client().collect("ref"),
+        () => client().auth({ endUserIp: "192.0.2.1" }),
+      ]) {
+        received = [];
+        const error = await call().catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(BankIdTransportError);
+        expect(error).toMatchObject({
+          reason: "invalidResponse",
+          status,
+          retryable: false,
+        });
+        // Not sent again: a start request may have reached BankID.
+        expect(received).toHaveLength(1);
+      }
+    },
+  );
 
   it("does not follow a redirect", async () => {
     respond = (_req, res) => {
@@ -592,8 +643,8 @@ describe("createBankIdClient with baseUrl", () => {
     const error = await client()
       .auth({ endUserIp: "192.0.2.1" })
       .catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(BankIdApiError);
-    expect(error).toMatchObject({ errorCode: "unknown", status: 307 });
+    expect(error).toBeInstanceOf(BankIdTransportError);
+    expect(error).toMatchObject({ reason: "invalidResponse", status: 307 });
     expect(received).toHaveLength(1);
   });
 
@@ -662,6 +713,143 @@ describe("createBankIdClient with baseUrl", () => {
     expect(error).toBeInstanceOf(BankIdTransportError);
     const text = `${JSON.stringify(error)} ${inspect(error, { depth: Infinity })}`;
     expect(text).not.toContain(personalNumber);
+  });
+});
+
+describe("watch with baseUrl", () => {
+  /** Answers each collect with the next status, then as BankID would. */
+  const failCollects = (statuses: number[]): void => {
+    const left = [...statuses];
+    respond = (req, res, body) => {
+      const status = req.url?.endsWith("/collect") ? left.shift() : undefined;
+      if (status === undefined) return answerFromFake(req, res, body);
+      res.writeHead(status, { "Content-Type": "text/html" });
+      res.end("<html></html>");
+    };
+  };
+  const collects = (): number =>
+    received.filter(request => request.url.endsWith("/collect")).length;
+
+  it("retries a collect its server answered with a 502, 503 or 504", async () => {
+    const bankid = client();
+    const { orderRef } = await bankid.auth({ endUserIp: "192.0.2.1" });
+    await fake.complete(orderRef, { personalNumber: "190010101010" });
+    failCollects([502, 504, 503]);
+
+    const results = [];
+    for await (const result of bankid.watch(orderRef, { intervalMs: 1 }))
+      results.push(result.status);
+
+    expect(results).toEqual(["complete"]);
+    expect(collects()).toBe(4);
+  });
+
+  it("starts the count again after a collect that worked", async () => {
+    const bankid = client();
+    const { orderRef } = await bankid.auth({ endUserIp: "192.0.2.1" });
+    // Two failures, a pending result, two more failures: never over 2 in a row.
+    const left = [502, 504, 0, 502, 504];
+    respond = async (req, res, body) => {
+      const status = req.url?.endsWith("/collect") ? left.shift() : undefined;
+      if (status === undefined && req.url?.endsWith("/collect"))
+        await fake.complete(orderRef, { personalNumber: "190010101010" });
+      if (status === undefined || status === 0)
+        return answerFromFake(req, res, body);
+      res.writeHead(status).end();
+    };
+
+    const results = [];
+    for await (const result of bankid.watch(orderRef, {
+      intervalMs: 1,
+      maxConsecutiveRetries: 2,
+    }))
+      results.push(result.status);
+
+    expect(results).toEqual(["pending", "complete"]);
+  });
+
+  it("throws the last one when they outlast maxConsecutiveRetries", async () => {
+    const bankid = client();
+    const { orderRef } = await bankid.auth({ endUserIp: "192.0.2.1" });
+    failCollects([502, 502, 504, 502]);
+
+    const error = await (async () => {
+      for await (const _ of bankid.watch(orderRef, {
+        intervalMs: 1,
+        maxConsecutiveRetries: 2,
+      }));
+    })().catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(BankIdTransportError);
+    expect(error).toMatchObject({ reason: "invalidResponse", status: 504 });
+    expect(collects()).toBe(3);
+  });
+
+  it.each([301, 400, 401, 404, 500])(
+    "does not retry a %i of the server's own",
+    async status => {
+      const bankid = client();
+      const { orderRef } = await bankid.auth({ endUserIp: "192.0.2.1" });
+      failCollects([status]);
+
+      const error = await (async () => {
+        for await (const _ of bankid.watch(orderRef, { intervalMs: 1 }));
+      })().catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(BankIdTransportError);
+      expect(error).toMatchObject({ reason: "invalidResponse", status });
+      expect(collects()).toBe(1);
+    },
+  );
+});
+
+describe("error statuses without baseUrl", () => {
+  /** A custom transport that answers every request with one response. */
+  const answering = (status: number, body: string) => {
+    const sent: string[] = [];
+    const bankid = createBankIdClient({
+      environment: "test",
+      transport: async request => {
+        sent.push(request.path);
+        return { status, body };
+      },
+    });
+    return { bankid, sent };
+  };
+
+  it("still reads a status without an error code as BankID's", async () => {
+    const notFound = await answering(404, "")
+      .bankid.collect("ref")
+      .catch((e: unknown) => e);
+    expect(notFound).toBeInstanceOf(BankIdApiError);
+    expect(notFound).toMatchObject({ errorCode: "notFound", status: 404 });
+
+    const maintenance = await answering(503, "")
+      .bankid.collect("ref")
+      .catch((e: unknown) => e);
+    expect(maintenance).toMatchObject({
+      errorCode: "maintenance",
+      retryable: true,
+    });
+
+    const badGateway = await answering(502, "Bad Gateway")
+      .bankid.collect("ref")
+      .catch((e: unknown) => e);
+    expect(badGateway).toBeInstanceOf(BankIdApiError);
+    expect(badGateway).toMatchObject({
+      errorCode: "unknown",
+      status: 502,
+      retryable: false,
+    });
+  });
+
+  it("does not retry a 502 in watch", async () => {
+    const { bankid, sent } = answering(502, "Bad Gateway");
+    const error = await (async () => {
+      for await (const _ of bankid.watch("ref", { intervalMs: 1 }));
+    })().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BankIdApiError);
+    expect(sent).toEqual(["/collect"]);
   });
 });
 
